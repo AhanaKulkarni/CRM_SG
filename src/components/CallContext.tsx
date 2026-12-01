@@ -86,6 +86,17 @@ const CallCtx = createContext<CallContextValue | null>(null);
 export const fmtCallDuration = (s: number) =>
   `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
+function normalizeIndiaDial(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('+')) return '+' + trimmed.slice(1).replace(/\D/g, '');
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `+91${digits.slice(1)}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+  return `+${digits}`;
+}
+
 const DISPOSITION_OPTIONS = [
   'Interested',
   'Callback',
@@ -434,12 +445,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         plivoClientRef.current.audio.microphoneDevices.set(selectedMic);
       }
 
+      const e164Phone = normalizeIndiaDial(cleanPhone);
       const session: ActiveCallSession = {
         callUuid: `plivo-${Date.now()}`,
         direction: 'Outbound',
         status: 'Connecting',
-        phone: cleanPhone,
-        contactName: target.contactName || cleanPhone,
+        phone: e164Phone,
+        contactName: target.contactName || e164Phone,
         company: target.company || 'Direct Dial',
         leadId: target.leadId || '',
         customerId: target.customerId || '',
@@ -459,7 +471,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setDialerOpen(true);
       setDialerMinimized(false);
 
-      plivoClientRef.current.call(cleanPhone.replace(/\s+/g, ''), {
+      plivoClientRef.current.call(e164Phone, {
         'X-PH-Agent': sessionUser?.name || 'Agent',
         'X-PH-EmployeeId': sessionUser?.id || '',
         'X-PH-CallerId': callerId,

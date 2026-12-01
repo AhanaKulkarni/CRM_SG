@@ -4,6 +4,35 @@ import { crmDb } from '@/db';
 import { AETHERX_PUBLIC_CALLER_ID_DISPLAY, getPlivoEnv, validatePlivoWebhookSignature } from './plivo';
 import { getAuthorizedPlivoCallerId } from './rbac';
 
+export function getPublicRequestUrl(req: Request): string {
+  const url = new URL(req.url);
+  const proto = req.headers.get('x-forwarded-proto') || url.protocol.replace(':', '') || 'https';
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host;
+  return `${proto}://${host}${url.pathname}${url.search}`;
+}
+
+export function normalizeDialNumber(raw: string = ''): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('+')) {
+    return '+' + trimmed.slice(1).replace(/\D/g, '');
+  }
+  const digits = trimmed.replace(/\D/g, '');
+  // 10-digit Indian mobile/landline -> +91XXXXXXXXXX
+  if (digits.length === 10) {
+    return `+91${digits}`;
+  }
+  // 11-digit starting with 0 (e.g. 07506168666 or 08082494157) -> +91XXXXXXXXXX
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `+91${digits.slice(1)}`;
+  }
+  // 12-digit starting with 91 -> +91XXXXXXXXXX
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return `+${digits}`;
+  }
+  return `+${digits}`;
+}
+
 export async function parsePlivoWebhook(req: Request) {
   const params: Record<string, string> = {};
   const url = new URL(req.url);
@@ -28,8 +57,10 @@ export async function parsePlivoWebhook(req: Request) {
     }
   }
 
-  const sigCheck = validatePlivoWebhookSignature(req.url, req.method, req.headers, params);
-  return { params, sigCheck, baseUrl: `${url.protocol}//${url.host}` };
+  const publicUrl = getPublicRequestUrl(req);
+  const sigCheck = validatePlivoWebhookSignature(publicUrl, req.method, req.headers, params);
+  const pubParsed = new URL(publicUrl);
+  return { params, sigCheck, baseUrl: `${pubParsed.protocol}//${pubParsed.host}` };
 }
 
 export function xmlResponse(xmlString: string, status = 200) {
@@ -237,7 +268,7 @@ export function buildPlivoAnswerXml(opts: {
   if (opts.isInbound) {
     dial.addUser(opts.to);
   } else {
-    dial.addNumber(opts.to);
+    dial.addNumber(normalizeDialNumber(opts.to));
   }
 
   return response.toXML();

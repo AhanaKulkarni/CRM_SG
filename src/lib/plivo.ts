@@ -313,9 +313,20 @@ export async function initiateServerPlivoCall(opts: {
   if (opts.customerId) answerUrl.searchParams.set('X-PH-CustomerId', opts.customerId);
   answerUrl.searchParams.set('X-PH-Record', opts.recordConsent ? 'true' : 'false');
 
+  const rawDigits = opts.to.trim();
+  const normalizedTo = rawDigits.startsWith('+')
+    ? '+' + rawDigits.slice(1).replace(/\D/g, '')
+    : (() => {
+        const d = rawDigits.replace(/\D/g, '');
+        if (d.length === 10) return `+91${d}`;
+        if (d.length === 11 && d.startsWith('0')) return `+91${d.slice(1)}`;
+        if (d.length === 12 && d.startsWith('91')) return `+${d}`;
+        return `+${d}`;
+      })();
+
   const res = await client.calls.create(
     effectiveCallerId,
-    opts.to.replace(/\s+/g, ''),
+    normalizedTo,
     answerUrl.toString(),
     {
       answerMethod: 'POST',

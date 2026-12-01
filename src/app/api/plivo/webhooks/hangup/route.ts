@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import * as plivo from 'plivo';
 import { crmDb } from '@/db';
-import { mapPlivoStatus, parsePlivoWebhook, upsertPlivoCallRecord } from '@/lib/plivoWebhook';
+import { mapPlivoStatus, parsePlivoWebhook, upsertPlivoCallRecord, xmlResponse } from '@/lib/plivoWebhook';
 
 export async function POST(req: Request) {
   const { params, sigCheck } = await parsePlivoWebhook(req);
@@ -33,5 +34,8 @@ export async function POST(req: Request) {
     time: new Date().toISOString(),
   });
 
-  return NextResponse.json({ success: true, callId: call?.id, duration, technicalResult });
+  // <Dial action="..."> expects valid Plivo XML (<Response/>)
+  const PlivoResponse: any = (plivo as any).Response;
+  const response = new PlivoResponse();
+  return xmlResponse(response.toXML());
 }

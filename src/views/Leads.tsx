@@ -17,6 +17,8 @@ import {
   KanbanSquare,
   Plus,
   Eye,
+  Upload,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { useCall } from '@/components/CallContext';
@@ -34,6 +36,7 @@ import {
   fmtDate,
   FormModal,
   ConfirmModal,
+  Modal,
   Empty,
   downloadCSV,
   Stat,
@@ -160,6 +163,9 @@ export function LeadsView() {
   const [view, setView] = useState('List');
   const [owner, setOwner] = useState('');
   const [adding, setAdding] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [importing, setImporting] = useState(false);
 
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
@@ -269,6 +275,14 @@ export function LeadsView() {
               value={view}
               onChange={setView}
             />
+            <Button
+              variant="secondary"
+              onClick={() => setBulkOpen(true)}
+              data-testid="leads-bulk-import-btn"
+            >
+              <Upload className="w-4 h-4" />
+              Bulk Import
+            </Button>
             <Button
               variant="secondary"
               onClick={() => downloadCSV('leads', leads)}
@@ -454,6 +468,153 @@ export function LeadsView() {
         initial={LDEF}
         onSubmit={handleAddLead}
       />
+
+      <Modal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        title="Bulk import leads (CSV)"
+        description="Upload a CSV file or paste rows to add multiple leads at once."
+        testid="bulk-leads-modal"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl neu-surface text-xs">
+            <div className="flex items-center gap-2 text-[#1C2433]">
+              <FileSpreadsheet className="w-4 h-4 text-brand shrink-0" />
+              <span>Columns: name, company, phone, email, source, priority, owner, value, city</span>
+            </div>
+            <button
+              type="button"
+              className="text-brand font-semibold hover:underline"
+              onClick={() => {
+                const sample =
+                  'name,company,phone,email,source,priority,owner,value,city\nRahul Sharma,Acme Tech,+919820011223,rahul@acme.in,Website,High,Caller 1,75000,Mumbai\n';
+                const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'leads-template.csv';
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              Download template
+            </button>
+          </div>
+
+          <label className="block">
+            <span className="block text-xs font-semibold text-[#778196] mb-1.5">Choose CSV file</span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="block w-full text-xs text-[#778196] file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-brand file:text-white hover:file:opacity-90 cursor-pointer"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => setCsvText(String(reader.result || ''));
+                reader.readAsText(file);
+              }}
+            />
+          </label>
+
+          <label className="block">
+            <span className="block text-xs font-semibold text-[#778196] mb-1.5">Or paste CSV rows</span>
+            <textarea
+              className={`${inputCls} h-36 py-2.5 font-mono text-xs`}
+              placeholder="name,company,phone,email,source,priority,owner,value,city&#10;Priya Patel,Skyline Pvt Ltd,9820012345,priya@skyline.in,LinkedIn,High,Caller 1,90000,Pune"
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              data-testid="bulk-leads-textarea"
+            />
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setBulkOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              loading={importing}
+              disabled={!csvText.trim()}
+              data-testid="bulk-leads-submit-btn"
+              onClick={async () => {
+                const lines = csvText
+                  .split(/\r?\n/)
+                  .map((l) => l.trim())
+                  .filter(Boolean);
+                if (lines.length === 0) return;
+
+                setImporting(true);
+                const parseRow = (line: string) =>
+                  line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.replace(/^"|"$/g, '').trim());
+
+                const firstCols = parseRow(lines[0]).map((h) => h.toLowerCase());
+                const hasHeader = firstCols.includes('name') || firstCols.includes('phone') || firstCols.includes('company');
+                const headers = hasHeader
+                  ? firstCols
+                  : ['name', 'company', 'phone', 'email', 'source', 'priority', 'owner', 'value', 'city'];
+                const dataLines = hasHeader ? lines.slice(1) : lines;
+
+                let added = 0;
+                let skipped = 0;
+                const currentLeads = [...(state.leads || [])];
+
+                for (const line of dataLines) {
+                  const vals = parseRow(line);
+                  const row: Record<string, any> = {};
+                  headers.forEach((h, idx) => {
+                    if (vals[idx] !== undefined) row[h] = vals[idx];
+                  });
+                  if (!row.name && !row.phone) {
+                    skipped++;
+                    continue;
+                  }
+                  const rawPhone = String(row.phone || '').trim();
+                  const digits = rawPhone.replace(/\D/g, '');
+                  const normPhone =
+                    digits.length === 10
+                      ? `+91${digits}`
+                      : digits.length === 11 && digits.startsWith('0')
+                      ? `+91${digits.slice(1)}`
+                      : rawPhone;
+
+                  const candidate = {
+                    name: row.name || normPhone || 'Unnamed Lead',
+                    company: row.company || 'Direct Lead',
+                    phone: normPhone,
+                    email: row.email || '',
+                    source: SOURCES.includes(row.source) ? row.source : 'Website',
+                    status: row.owner || isCaller ? 'Assigned' : 'New',
+                    priority: PRIORITIES.includes(row.priority) ? row.priority : 'Medium',
+                    owner: isCaller ? currentUser : row.owner || '',
+                    value: Number(row.value) || 50000,
+                    city: row.city || '',
+                    created: todayIso,
+                  };
+
+                  if (checkDuplicateLead(candidate, currentLeads)) {
+                    skipped++;
+                    continue;
+                  }
+
+                  await store.add('leads', candidate);
+                  currentLeads.unshift(candidate);
+                  added++;
+                }
+
+                setImporting(false);
+                setCsvText('');
+                setBulkOpen(false);
+                toast.success(`Imported ${added} lead(s)`, {
+                  description: skipped > 0 ? `${skipped} duplicate or empty row(s) skipped` : 'All rows added to pipeline',
+                });
+              }}
+            >
+              <Upload className="w-4 h-4" />
+              Import Leads
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
