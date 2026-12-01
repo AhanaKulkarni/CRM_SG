@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from './schema';
+import { STARTAPPGURU_LEADS } from './startappguruLeads';
 
 const DB_DIR = process.env.VERCEL
   ? path.join('/tmp', '.data')
@@ -203,7 +204,7 @@ function getInitialDbState() {
         createdAt: now,
       },
     ],
-    leads: [],
+    leads: [...STARTAPPGURU_LEADS],
     customers: [],
     tasks: [],
     todos: [],
@@ -308,6 +309,20 @@ class LocalDbRepository {
           );
           if (!exists) {
             this.data.authorisedUsers.push(seedUser);
+            changed = true;
+          }
+        }
+        // Merge provided StartAppGuru leads if not yet present
+        this.data.leads = this.data.leads || [];
+        for (const sgLead of STARTAPPGURU_LEADS) {
+          const exists = this.data.leads.some(
+            (l: any) =>
+              l.id === sgLead.id ||
+              (sgLead.email && l.email?.toLowerCase() === sgLead.email.toLowerCase()) ||
+              (sgLead.phone && l.phone === sgLead.phone)
+          );
+          if (!exists) {
+            this.data.leads.push(sgLead);
             changed = true;
           }
         }

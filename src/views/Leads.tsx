@@ -23,6 +23,7 @@ import {
 import { useStore } from '@/lib/store';
 import { useCall } from '@/components/CallContext';
 import { FIELDS, STAGES, SOURCES, PRIORITIES } from '@/lib/fields';
+import { parseCsvRecords, mapRowToCrmLead } from '@/lib/leadImport';
 import {
   Card,
   CardHead,
@@ -165,6 +166,8 @@ export function LeadsView() {
   const [adding, setAdding] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
+  const [parsedRows, setParsedRows] = useState<Record<string, any>[]>([]);
+  const [bulkOwner, setBulkOwner] = useState('');
   const [importing, setImporting] = useState(false);
 
   const isCaller = state.session?.role === 'Caller';
@@ -472,58 +475,101 @@ export function LeadsView() {
       <Modal
         open={bulkOpen}
         onClose={() => setBulkOpen(false)}
-        title="Bulk import leads (CSV)"
-        description="Upload a CSV file or paste rows to add multiple leads at once."
+        title="Bulk import leads (Excel / CSV)"
+        description="Upload .xlsx, .xls, or .csv in your StartAppGuru export format or standard CRM format."
         testid="bulk-leads-modal"
       >
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl neu-surface text-xs">
             <div className="flex items-center gap-2 text-[#1C2433]">
               <FileSpreadsheet className="w-4 h-4 text-brand shrink-0" />
-              <span>Columns: name, company, phone, email, source, priority, owner, value, city</span>
+              <span>Supports StartAppGuru Export (.xlsx / .csv) & standard Lead CSV</span>
             </div>
             <button
               type="button"
               className="text-brand font-semibold hover:underline"
               onClick={() => {
                 const sample =
-                  'name,company,phone,email,source,priority,owner,value,city\nRahul Sharma,Acme Tech,+919820011223,rahul@acme.in,Website,High,Caller 1,75000,Mumbai\n';
+                  'Email,Company Name,Is Registered,Status,Rejected Reason,Mobile Number,Tagline,Description,State,City,Founded Date,Team Size,Website Url,Logo,Keywords,Start Up Stage,Total Funding Raise,Current Funding Round,Seeking Amout,Upload Pitch Deck,Premium,Plan Expiry Date,Featured Expiry Date,Gst Number,Startup Id,Country Code,Login Type,Other Industry,Is Old User,Profile View,Pitch Deck View,Pitch Video View,Registration Completed At,Industry Name\n' +
+                  'founder@example.com,Example Tech Pvt Ltd,Active,Approved,,9820011223,AI Automation Platform,Building SaaS tools,Maharashtra,Mumbai,2026-01-01,5,https://example.com,,AI SaaS,Early Traction,Below ₹10L,PRE_SEED,₹50L - ₹1Cr,,Inactive,,,,,91,mail,,,0,0,0,,AI\n';
                 const blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = 'leads-template.csv';
+                a.download = 'startappguru-leads-template.csv';
                 a.click();
                 URL.revokeObjectURL(url);
               }}
             >
-              Download template
+              Download Excel/CSV template
             </button>
           </div>
 
-          <label className="block">
-            <span className="block text-xs font-semibold text-[#778196] mb-1.5">Choose CSV file</span>
-            <input
-              type="file"
-              accept=".csv,text/csv"
-              className="block w-full text-xs text-[#778196] file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-brand file:text-white hover:file:opacity-90 cursor-pointer"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => setCsvText(String(reader.result || ''));
-                reader.readAsText(file);
-              }}
-            />
-          </label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="block text-xs font-semibold text-[#778196] mb-1.5">Upload Excel (.xlsx/.xls) or CSV</span>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                className="block w-full text-xs text-[#778196] file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-brand file:text-white hover:file:opacity-90 cursor-pointer"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const lower = file.name.toLowerCase();
+                  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+                    const XLSX = await import('xlsx');
+                    const buf = await file.arrayBuffer();
+                    const wb = XLSX.read(buf, { type: 'array' });
+                    const firstSheet = wb.Sheets[wb.SheetNames[0]];
+                    const jsonRows = XLSX.utils.sheet_to_json<Record<string, any>>(firstSheet, { defval: '' });
+                    setParsedRows(jsonRows);
+                    setCsvText(`[Excel file loaded: ${file.name} — ${jsonRows.length} rows]`);
+                    toast.success(`Loaded ${jsonRows.length} rows from ${file.name}`);
+                  } else {
+                    const text = await file.text();
+                    setCsvText(text);
+                    const rows = parseCsvRecords(text);
+                    setParsedRows(rows);
+                    toast.success(`Loaded ${rows.length} rows from ${file.name}`);
+                  }
+                }}
+              />
+            </label>
+
+            {!isCaller && (
+              <label className="block">
+                <span className="block text-xs font-semibold text-[#778196] mb-1.5">Assign imported leads to</span>
+                <select
+                  className={inputCls}
+                  value={bulkOwner}
+                  onChange={(e) => setBulkOwner(e.target.value)}
+                >
+                  <option value="">Unassigned (or from file)</option>
+                  {(state.employees || []).map((emp: any) => (
+                    <option key={emp.id || emp.name} value={emp.name}>
+                      {emp.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
 
           <label className="block">
-            <span className="block text-xs font-semibold text-[#778196] mb-1.5">Or paste CSV rows</span>
+            <span className="block text-xs font-semibold text-[#778196] mb-1.5">
+              Or paste CSV text {parsedRows.length > 0 && `(${parsedRows.length} rows detected)`}
+            </span>
             <textarea
-              className={`${inputCls} h-36 py-2.5 font-mono text-xs`}
-              placeholder="name,company,phone,email,source,priority,owner,value,city&#10;Priya Patel,Skyline Pvt Ltd,9820012345,priya@skyline.in,LinkedIn,High,Caller 1,90000,Pune"
+              className={`${inputCls} h-32 py-2.5 font-mono text-xs`}
+              placeholder="Paste StartAppGuru CSV export or standard CSV rows here…"
               value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCsvText(val);
+                if (!val.startsWith('[Excel file loaded:')) {
+                  setParsedRows(parseCsvRecords(val));
+                }
+              }}
               data-testid="bulk-leads-textarea"
             />
           </label>
@@ -534,62 +580,32 @@ export function LeadsView() {
             </Button>
             <Button
               loading={importing}
-              disabled={!csvText.trim()}
+              disabled={parsedRows.length === 0 && !csvText.trim()}
               data-testid="bulk-leads-submit-btn"
               onClick={async () => {
-                const lines = csvText
-                  .split(/\r?\n/)
-                  .map((l) => l.trim())
-                  .filter(Boolean);
-                if (lines.length === 0) return;
+                const rowsToImport =
+                  parsedRows.length > 0 ? parsedRows : parseCsvRecords(csvText);
+                if (rowsToImport.length === 0) {
+                  toast.error('No valid rows detected in file or text');
+                  return;
+                }
 
                 setImporting(true);
-                const parseRow = (line: string) =>
-                  line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.replace(/^"|"$/g, '').trim());
-
-                const firstCols = parseRow(lines[0]).map((h) => h.toLowerCase());
-                const hasHeader = firstCols.includes('name') || firstCols.includes('phone') || firstCols.includes('company');
-                const headers = hasHeader
-                  ? firstCols
-                  : ['name', 'company', 'phone', 'email', 'source', 'priority', 'owner', 'value', 'city'];
-                const dataLines = hasHeader ? lines.slice(1) : lines;
-
                 let added = 0;
                 let skipped = 0;
                 const currentLeads = [...(state.leads || [])];
 
-                for (const line of dataLines) {
-                  const vals = parseRow(line);
-                  const row: Record<string, any> = {};
-                  headers.forEach((h, idx) => {
-                    if (vals[idx] !== undefined) row[h] = vals[idx];
+                for (const rawRow of rowsToImport) {
+                  const candidate = mapRowToCrmLead(rawRow, {
+                    defaultOwner: isCaller ? currentUser : bulkOwner,
+                    isCaller,
+                    todayIso,
                   });
-                  if (!row.name && !row.phone) {
+
+                  if (!candidate.name && !candidate.phone && !candidate.email) {
                     skipped++;
                     continue;
                   }
-                  const rawPhone = String(row.phone || '').trim();
-                  const digits = rawPhone.replace(/\D/g, '');
-                  const normPhone =
-                    digits.length === 10
-                      ? `+91${digits}`
-                      : digits.length === 11 && digits.startsWith('0')
-                      ? `+91${digits.slice(1)}`
-                      : rawPhone;
-
-                  const candidate = {
-                    name: row.name || normPhone || 'Unnamed Lead',
-                    company: row.company || 'Direct Lead',
-                    phone: normPhone,
-                    email: row.email || '',
-                    source: SOURCES.includes(row.source) ? row.source : 'Website',
-                    status: row.owner || isCaller ? 'Assigned' : 'New',
-                    priority: PRIORITIES.includes(row.priority) ? row.priority : 'Medium',
-                    owner: isCaller ? currentUser : row.owner || '',
-                    value: Number(row.value) || 50000,
-                    city: row.city || '',
-                    created: todayIso,
-                  };
 
                   if (checkDuplicateLead(candidate, currentLeads)) {
                     skipped++;
@@ -603,14 +619,15 @@ export function LeadsView() {
 
                 setImporting(false);
                 setCsvText('');
+                setParsedRows([]);
                 setBulkOpen(false);
                 toast.success(`Imported ${added} lead(s)`, {
-                  description: skipped > 0 ? `${skipped} duplicate or empty row(s) skipped` : 'All rows added to pipeline',
+                  description: skipped > 0 ? `${skipped} duplicate or empty row(s) skipped` : 'All rows added to CRM',
                 });
               }}
             >
               <Upload className="w-4 h-4" />
-              Import Leads
+              Import {parsedRows.length > 0 ? `${parsedRows.length} ` : ''}Leads
             </Button>
           </div>
         </div>
