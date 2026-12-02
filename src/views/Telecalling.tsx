@@ -127,15 +127,37 @@ function Dialer({ selectedLeadId, onSelectLead }: { selectedLeadId?: string; onS
               ? `Endpoint: ${call.sdkIdentity}`
               : call.sdkStatus === 'checking'
               ? 'Connecting Plivo WebRTC…'
+              : call.sdkStatus === 'reconnecting'
+              ? 'Reconnecting Plivo WebRTC…'
               : call.sdkStatus === 'unauthorized'
               ? 'No Plivo number assigned to this account'
               : call.sdkStatus === 'error'
-              ? call.sdkError || 'Plivo SDK error'
+              ? call.sdkError || 'Connection Error'
               : 'Plivo credentials required'}
           </p>
         </div>
-        <Badge tone={call.sdkReady ? 'success' : isDNC || call.sdkStatus === 'unauthorized' ? 'danger' : 'warning'}>
-          {isDNC ? 'DNC Restricted' : call.sdkReady ? 'Plivo Live' : call.sdkStatus === 'unauthorized' ? 'Not Authorised' : 'Standby'}
+        <Badge
+          tone={
+            call.sdkReady
+              ? 'success'
+              : isDNC || call.sdkStatus === 'unauthorized' || call.sdkStatus === 'error'
+              ? 'danger'
+              : 'warning'
+          }
+        >
+          {isDNC
+            ? 'DNC Restricted'
+            : call.sdkReady
+            ? 'Plivo Live'
+            : call.sdkStatus === 'checking'
+            ? 'Connecting'
+            : call.sdkStatus === 'reconnecting'
+            ? 'Reconnecting'
+            : call.sdkStatus === 'error'
+            ? 'Connection Error'
+            : call.sdkStatus === 'unauthorized'
+            ? 'Not Authorised'
+            : 'Standby'}
         </Badge>
       </div>
 
@@ -369,11 +391,13 @@ function Dialer({ selectedLeadId, onSelectLead }: { selectedLeadId?: string; onS
         {!call.sdkReady && (
           <p className="mt-3 text-[11px] text-[#E7A23A]">
             {call.sdkStatus === 'checking'
-              ? 'Registering Plivo Browser SDK…'
+              ? 'Connecting Plivo Browser SDK…'
+              : call.sdkStatus === 'reconnecting'
+              ? 'Reconnecting Plivo Browser SDK…'
               : call.sdkStatus === 'unauthorized'
               ? call.sdkError || 'No Plivo number assigned to this caller.'
               : call.sdkStatus === 'error'
-              ? call.sdkError || 'Plivo Browser SDK connection failed.'
+              ? call.sdkError || 'Connection Error: Plivo Browser SDK failed.'
               : 'Configure Plivo server env vars to enable live PSTN calling.'}
           </p>
         )}

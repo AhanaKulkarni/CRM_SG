@@ -43,17 +43,24 @@ export async function POST() {
     const { token, expiresIn } = createBrowserAccessToken(username, user.id);
     const { applicationId } = getPlivoEnv();
 
-    return NextResponse.json({
-      configured: true,
-      authorized: true,
-      token,
-      username,
-      expiresIn,
-      callerId: numberAuth.callerId,
-      allowedCallerIds: numberAuth.allowedCallerIds,
-      applicationId,
-      agentName: user.name,
-    });
+    return NextResponse.json(
+      {
+        configured: true,
+        authorized: true,
+        token,
+        username,
+        expiresIn,
+        callerId: numberAuth.callerId,
+        allowedCallerIds: numberAuth.allowedCallerIds,
+        applicationId,
+        agentName: user.name,
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        },
+      }
+    );
   } catch (err: any) {
     return NextResponse.json(
       {

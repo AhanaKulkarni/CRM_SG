@@ -52,9 +52,17 @@ export interface ActiveCallSession {
   isLivePlivo: boolean;
 }
 
+export type PlivoSdkStatus =
+  | 'checking'
+  | 'registered'
+  | 'reconnecting'
+  | 'unconfigured'
+  | 'unauthorized'
+  | 'error';
+
 interface CallContextValue {
   sdkReady: boolean;
-  sdkStatus: 'checking' | 'registered' | 'unconfigured' | 'unauthorized' | 'error';
+  sdkStatus: PlivoSdkStatus;
   sdkIdentity: string;
   sdkError: string;
   callerId: string;
@@ -113,7 +121,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   const plivoClientRef = useRef<any>(null);
   const [sdkReady, setSdkReady] = useState(false);
-  const [sdkStatus, setSdkStatus] = useState<'checking' | 'registered' | 'unconfigured' | 'unauthorized' | 'error'>('checking');
+  const [sdkStatus, setSdkStatus] = useState<PlivoSdkStatus>('checking');
   const [sdkIdentity, setSdkIdentity] = useState('');
   const [sdkError, setSdkError] = useState('');
   const [callerId, setCallerId] = useState('+912269857438');
@@ -186,192 +194,422 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Initialize employee-specific Plivo Browser SDK session
+  // Initialize employee-specific Plivo Browser SDK session with full JWT lifecycle management
   useEffect(() => {
     if (!sessionUser?.id) return;
     let mounted = true;
+    let manualLogout = false;
+    let proactiveTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let tokenExpiresAt = 0;
+    let retryCount = 0;
+    let lastRefreshAttemptAt = 0;
+    let refreshPromise: Promise<void> | null = null;
+    let pendingRefreshAfterCall = false;
+    let latestUsername = '';
 
-    async function initSdk() {
-      setSdkStatus('checking');
-      setSdkError('');
-      try {
-        const res = await fetch('/api/plivo/token', { method: 'POST' });
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 403 || data?.authorized === false) {
-          if (mounted) {
+    const MAX_RETRIES = 6;
+    const REFRESH_COOLDOWN_MS = 4000;
+
+    const clearTimers = () => {
+      if (proactiveTimer) {
+        clearTimeout(proactiveTimer);
+        proactiveTimer = null;
+      }
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const scheduleProactiveRefresh = (expiresInSec: number) => {
+      if (proactiveTimer) clearTimeout(proactiveTimer);
+      const ttlMs = Math.max(60_000, (expiresInSec || 3600) * 1000);
+      tokenExpiresAt = Date.now() + ttlMs;
+      // Renew 5 minutes (or 20% of TTL) before expiry
+      const leadMs = Math.min(300_000, Math.floor(ttlMs * 0.2));
+      const delayMs = Math.max(30_000, ttlMs - leadMs);
+      proactiveTimer = setTimeout(() => {
+        if (!mounted || manualLogout) return;
+        if (activeCallRef.current) {
+          pendingRefreshAfterCall = true;
+          return;
+        }
+        void refreshTokenAndLogin('proactive_expiry', { force: true });
+      }, delayMs);
+    };
+
+    const scheduleRetry = (reason: string) => {
+      if (!mounted || manualLogout) return;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (retryCount >= MAX_RETRIES) {
+        setSdkReady(false);
+        setSdkStatus('error');
+        setSdkError(reason || 'Connection Error: unable to register with Plivo.');
+        return;
+      }
+      retryCount += 1;
+      const backoffMs = Math.min(60_000, 2000 * Math.pow(2, retryCount - 1));
+      setSdkReady(false);
+      setSdkStatus('reconnecting');
+      setSdkError(reason || 'Reconnecting to Plivo WebRTC…');
+      retryTimer = setTimeout(() => {
+        if (!mounted || manualLogout) return;
+        void refreshTokenAndLogin('backoff_retry', { force: true });
+      }, backoffMs);
+    };
+
+    const ensureSdkClient = async () => {
+      if (plivoClientRef.current) return plivoClientRef.current;
+
+      const PlivoMod: any = await import('plivo-browser-sdk');
+      const Plivo: any =
+        (typeof PlivoMod === 'function' && PlivoMod) ||
+        (typeof PlivoMod?.default === 'function' && PlivoMod.default) ||
+        (typeof PlivoMod?.default?.default === 'function' && PlivoMod.default.default) ||
+        (typeof window !== 'undefined' && (window as any).Plivo);
+
+      if (typeof Plivo !== 'function') {
+        throw new Error('Plivo Browser SDK constructor could not be resolved.');
+      }
+
+      const plivoBrowser = new Plivo({
+        debug: 'ERROR',
+        permOnClick: true,
+        enableTracking: true,
+        closeProtection: true,
+        enableNoiseReduction: false,
+      });
+
+      const client = plivoBrowser.client;
+      plivoClientRef.current = client;
+
+      const eventsToReset = [
+        'onLogin',
+        'onLoginFailed',
+        'onLogout',
+        'onConnectionChange',
+        'onWebrtcNotSupported',
+        'onPermissionDenied',
+        'onCallRemoteRinging',
+        'onCallAnswered',
+        'onCallTerminated',
+        'onCallFailed',
+        'onIncomingCall',
+      ];
+      for (const ev of eventsToReset) {
+        client.removeAllListeners?.(ev);
+      }
+
+      client.on('onLogin', () => {
+        if (!mounted || manualLogout) return;
+        retryCount = 0;
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        setSdkReady(true);
+        setSdkStatus('registered');
+        if (latestUsername) setSdkIdentity(latestUsername);
+        setSdkError('');
+      });
+
+      client.on('onLoginFailed', (reason: any) => {
+        if (!mounted || manualLogout) return;
+        const msg = String(reason || 'Plivo endpoint registration failed');
+        setSdkReady(false);
+        if (msg.includes('ACCESS_TOKEN_EXPIRED') || msg.includes('10006')) {
+          setSdkStatus('reconnecting');
+          setSdkError('Session token expired — fetching fresh JWT…');
+          if (retryCount < MAX_RETRIES) {
+            retryCount += 1;
+            void refreshTokenAndLogin('token_expired', { force: true });
+          } else {
+            setSdkStatus('error');
+            setSdkError(msg);
+          }
+          return;
+        }
+        if (
+          msg.includes('INVALID_ACCESS_TOKEN') ||
+          msg.includes('NETWORK') ||
+          msg.includes('TIMEOUT') ||
+          msg.includes('CONNECTION')
+        ) {
+          scheduleRetry(msg);
+          return;
+        }
+        setSdkStatus('error');
+        setSdkError(msg);
+      });
+
+      client.on('onLogout', (reason: any) => {
+        if (!mounted || manualLogout) return;
+        const msg = String(reason || '');
+        setSdkReady(false);
+        if (msg.includes('ACCESS_TOKEN_EXPIRED') || msg.includes('10006')) {
+          setSdkStatus('reconnecting');
+          setSdkError('Session token expired — renewing Plivo registration…');
+          if (retryCount < MAX_RETRIES) {
+            retryCount += 1;
+            void refreshTokenAndLogin('logout_token_expired', { force: true });
+          } else {
+            setSdkStatus('error');
+            setSdkError(msg);
+          }
+          return;
+        }
+        if (!activeCallRef.current) {
+          scheduleRetry(msg || 'Plivo session disconnected');
+        }
+      });
+
+      client.on('onConnectionChange', (connInfo: any) => {
+        if (!mounted || manualLogout) return;
+        const connState = String(connInfo?.state || '').toLowerCase();
+        if (connState === 'disconnected') {
+          setSdkReady(false);
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setSdkStatus('reconnecting');
+            setSdkError('Network offline — waiting to reconnect…');
+            return;
+          }
+          if (!client.isRegistered?.()) {
+            setSdkStatus('reconnecting');
+            if (Date.now() >= tokenExpiresAt - 60_000) {
+              void refreshTokenAndLogin('connection_disconnected');
+            }
+          }
+        } else if (connState === 'connected' && client.isRegistered?.()) {
+          retryCount = 0;
+          setSdkReady(true);
+          setSdkStatus('registered');
+          setSdkError('');
+        }
+      });
+
+      client.on('onWebrtcNotSupported', () => {
+        if (!mounted) return;
+        clearTimers();
+        setSdkReady(false);
+        setSdkStatus('error');
+        setSdkError('WebRTC is not supported in this browser.');
+      });
+
+      client.on('onPermissionDenied', (reason: any) => {
+        if (!mounted) return;
+        const msg = String(reason || 'Permission denied');
+        setSdkError(msg);
+        toast.error('Plivo permission denied', { description: msg });
+      });
+
+      client.on('onCallRemoteRinging', () => {
+        if (!mounted) return;
+        setActiveCall((c) => (c ? { ...c, status: 'Ringing' } : c));
+      });
+
+      client.on('onCallAnswered', (callInfo: any) => {
+        if (!mounted) return;
+        setActiveCall((c) =>
+          c
+            ? {
+                ...c,
+                status: 'Connected',
+                callUuid: callInfo?.callUUID || c.callUuid,
+              }
+            : c
+        );
+      });
+
+      client.on('onCallTerminated', () => {
+        if (!mounted) return;
+        const finished = activeCallRef.current;
+        setActiveCall(null);
+        if (finished) {
+          setWrapCall({
+            ...finished,
+            endTime: new Date().toISOString(),
+          });
+        }
+        if (pendingRefreshAfterCall) {
+          pendingRefreshAfterCall = false;
+          void refreshTokenAndLogin('post_call', { force: true });
+        }
+      });
+
+      client.on('onCallFailed', (reason: any) => {
+        if (!mounted) return;
+        const failed = activeCallRef.current;
+        setActiveCall(null);
+        toast.error('Call failed', { description: String(reason || 'Could not connect call') });
+        if (failed) {
+          setTechResult('Failed');
+          setSalesDisp('No Answer');
+          setWrapCall({
+            ...failed,
+            endTime: new Date().toISOString(),
+          });
+        }
+        if (pendingRefreshAfterCall) {
+          pendingRefreshAfterCall = false;
+          void refreshTokenAndLogin('post_call_failed', { force: true });
+        }
+      });
+
+      client.on('onIncomingCall', (callerName: string, extraInfo: any) => {
+        if (!mounted) return;
+        setIncomingCall({
+          callerName: callerName || 'Incoming Caller',
+          from: extraInfo?.from || callerName || '',
+          callUuid: extraInfo?.callUUID,
+        });
+        setDialerOpen(true);
+        setDialerMinimized(false);
+        toast('Incoming Plivo call', { description: `From ${callerName || 'Customer'}` });
+      });
+
+      return client;
+    };
+
+    const refreshTokenAndLogin = async (
+      _trigger: string,
+      opts?: { force?: boolean }
+    ): Promise<void> => {
+      if (!mounted || manualLogout) return;
+      if (refreshPromise) return refreshPromise;
+      const now = Date.now();
+      if (!opts?.force && now - lastRefreshAttemptAt < REFRESH_COOLDOWN_MS) {
+        return;
+      }
+      lastRefreshAttemptAt = now;
+
+      refreshPromise = (async () => {
+        const hasExistingClient = Boolean(plivoClientRef.current);
+        setSdkStatus(hasExistingClient ? 'reconnecting' : 'checking');
+        if (!hasExistingClient) setSdkError('');
+
+        try {
+          const res = await fetch('/api/plivo/token', {
+            method: 'POST',
+            cache: 'no-store',
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!mounted || manualLogout) return;
+
+          if (res.status === 401) {
+            clearTimers();
+            setSdkReady(false);
+            setSdkStatus('error');
+            setSdkError('CRM session expired. Please sign in again.');
+            return;
+          }
+          if (res.status === 403 || data?.authorized === false) {
+            clearTimers();
             setSdkReady(false);
             setSdkStatus('unauthorized');
             setCallerId('Not Assigned');
             setSdkError(data?.error || 'No Plivo number assigned to your account.');
+            return;
           }
-          return;
-        }
-        if (!res.ok || !data.configured || !data.token) {
-          if (mounted) {
-            setSdkStatus(data?.configured === false ? 'unconfigured' : 'error');
-            setSdkError(data?.error || `Token request failed (${res.status})`);
+          if (!res.ok || !data.configured || !data.token) {
+            if (data?.configured === false) {
+              clearTimers();
+              setSdkReady(false);
+              setSdkStatus('unconfigured');
+              setSdkError(data?.error || 'Plivo server credentials are not configured.');
+              return;
+            }
+            scheduleRetry(data?.error || `Token request failed (${res.status})`);
+            return;
           }
-          return;
-        }
 
-        if (Array.isArray(data.allowedCallerIds)) {
-          setAllowedCallerIds(data.allowedCallerIds);
-        }
-        if (data.callerId) {
-          setCallerId(data.callerId);
-        }
-
-        const PlivoMod: any = await import('plivo-browser-sdk');
-        const Plivo: any =
-          (typeof PlivoMod === 'function' && PlivoMod) ||
-          (typeof PlivoMod?.default === 'function' && PlivoMod.default) ||
-          (typeof PlivoMod?.default?.default === 'function' && PlivoMod.default.default) ||
-          (typeof window !== 'undefined' && (window as any).Plivo);
-
-        if (typeof Plivo !== 'function') {
-          throw new Error('Plivo Browser SDK constructor could not be resolved.');
-        }
-        if (!mounted) return;
-
-        const plivoBrowser = new Plivo({
-          debug: 'ERROR',
-          permOnClick: true,
-          enableTracking: true,
-          closeProtection: true,
-          enableNoiseReduction: false,
-        });
-
-        const client = plivoBrowser.client;
-        plivoClientRef.current = client;
-
-        // Remove stale listeners if window._PlivoInstance was reused
-        client.removeAllListeners?.('onLogin');
-        client.removeAllListeners?.('onLoginFailed');
-        client.removeAllListeners?.('onWebrtcNotSupported');
-        client.removeAllListeners?.('onPermissionDenied');
-        client.removeAllListeners?.('onCallRemoteRinging');
-        client.removeAllListeners?.('onCallAnswered');
-        client.removeAllListeners?.('onCallTerminated');
-        client.removeAllListeners?.('onCallFailed');
-        client.removeAllListeners?.('onIncomingCall');
-
-        client.on('onLogin', () => {
-          if (!mounted) return;
-          setSdkReady(true);
-          setSdkStatus('registered');
-          setSdkIdentity(data.username);
-          setSdkError('');
-        });
-
-        client.on('onLoginFailed', (reason: any) => {
-          if (!mounted) return;
-          setSdkReady(false);
-          setSdkStatus('error');
-          setSdkError(String(reason || 'Plivo endpoint registration failed'));
-        });
-
-        client.on('onWebrtcNotSupported', () => {
-          if (!mounted) return;
-          setSdkReady(false);
-          setSdkStatus('error');
-          setSdkError('WebRTC is not supported in this browser.');
-        });
-
-        client.on('onPermissionDenied', (reason: any) => {
-          if (!mounted) return;
-          const msg = String(reason || 'Permission denied');
-          setSdkError(msg);
-          toast.error('Plivo permission denied', { description: msg });
-        });
-
-        client.on('onCallRemoteRinging', () => {
-          if (!mounted) return;
-          setActiveCall((c) => (c ? { ...c, status: 'Ringing' } : c));
-        });
-
-        client.on('onCallAnswered', (callInfo: any) => {
-          if (!mounted) return;
-          setActiveCall((c) =>
-            c
-              ? {
-                  ...c,
-                  status: 'Connected',
-                  callUuid: callInfo?.callUUID || c.callUuid,
-                }
-              : c
-          );
-        });
-
-        client.on('onCallTerminated', () => {
-          if (!mounted) return;
-          const finished = activeCallRef.current;
-          setActiveCall(null);
-          if (finished) {
-            setWrapCall({
-              ...finished,
-              endTime: new Date().toISOString(),
-            });
+          if (Array.isArray(data.allowedCallerIds)) {
+            setAllowedCallerIds(data.allowedCallerIds);
+            setCallerId((prev) =>
+              data.allowedCallerIds.includes(prev) ? prev : data.callerId || data.allowedCallerIds[0] || prev
+            );
+          } else if (data.callerId) {
+            setCallerId(data.callerId);
           }
-        });
 
-        client.on('onCallFailed', (reason: any) => {
-          if (!mounted) return;
-          const failed = activeCallRef.current;
-          setActiveCall(null);
-          toast.error('Call failed', { description: String(reason || 'Could not connect call') });
-          if (failed) {
-            setTechResult('Failed');
-            setSalesDisp('No Answer');
-            setWrapCall({
-              ...failed,
-              endTime: new Date().toISOString(),
-            });
-          }
-        });
+          latestUsername = data.username || latestUsername;
+          scheduleProactiveRefresh(Number(data.expiresIn) || 3600);
 
-        client.on('onIncomingCall', (callerName: string, extraInfo: any) => {
-          if (!mounted) return;
-          setIncomingCall({
-            callerName: callerName || 'Incoming Caller',
-            from: extraInfo?.from || callerName || '',
-            callUuid: extraInfo?.callUUID,
-          });
-          setDialerOpen(true);
-          setDialerMinimized(false);
-          toast('Incoming Plivo call', { description: `From ${callerName || 'Customer'}` });
-        });
+          const client = await ensureSdkClient();
+          if (!mounted || manualLogout) return;
 
-        if (client.isRegistered?.()) {
-          setSdkReady(true);
-          setSdkStatus('registered');
-          setSdkIdentity(data.username);
-          setSdkError('');
-        } else {
           const initiated = client.loginWithAccessToken(data.token);
           if (initiated === false && mounted) {
-            setSdkReady(false);
-            setSdkStatus('error');
-            setSdkError('Plivo SDK rejected AccessToken format.');
+            scheduleRetry('Plivo SDK rejected AccessToken format.');
           }
+        } catch (err: any) {
+          if (!mounted || manualLogout) return;
+          scheduleRetry(err?.message || 'Plivo Browser SDK initialization failed');
+        } finally {
+          refreshPromise = null;
         }
-      } catch (err: any) {
-        if (mounted) {
-          setSdkReady(false);
-          setSdkStatus('error');
-          setSdkError(err?.message || 'Plivo Browser SDK initialization failed');
-        }
+      })();
+
+      return refreshPromise;
+    };
+
+    const handleOnline = () => {
+      if (!mounted || manualLogout) return;
+      retryCount = 0;
+      const client = plivoClientRef.current;
+      if (!client?.isRegistered?.() || Date.now() >= tokenExpiresAt - 120_000) {
+        void refreshTokenAndLogin('network_online', { force: true });
       }
+    };
+
+    const handleOffline = () => {
+      if (!mounted || manualLogout) return;
+      if (plivoClientRef.current) {
+        setSdkReady(false);
+        setSdkStatus('reconnecting');
+        setSdkError('Network offline — waiting to reconnect…');
+      }
+    };
+
+    const handleTabReturn = () => {
+      if (!mounted || manualLogout) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const client = plivoClientRef.current;
+      const isExpiredOrNear = tokenExpiresAt > 0 && Date.now() >= tokenExpiresAt - 120_000;
+      if (!client?.isRegistered?.() || isExpiredOrNear) {
+        retryCount = 0;
+        void refreshTokenAndLogin('tab_active');
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+      window.addEventListener('focus', handleTabReturn);
+      document.addEventListener('visibilitychange', handleTabReturn);
     }
 
-    initSdk();
+    void refreshTokenAndLogin('initial_mount', { force: true });
 
     return () => {
       mounted = false;
+      manualLogout = true;
+      clearTimers();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+        window.removeEventListener('focus', handleTabReturn);
+        document.removeEventListener('visibilitychange', handleTabReturn);
+      }
       try {
         plivoClientRef.current?.logout?.();
       } catch {
         // ignore
       }
+      plivoClientRef.current = null;
     };
   }, [sessionUser?.id]);
 
@@ -430,11 +668,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setManualTarget(target);
       const description =
         sdkStatus === 'checking'
-          ? 'Plivo WebRTC is still registering. Please wait a moment and try again.'
+          ? 'Plivo WebRTC is still connecting. Please wait a moment and try again.'
+          : sdkStatus === 'reconnecting'
+          ? 'Plivo WebRTC is reconnecting with a fresh session token. Please wait a moment and try again.'
           : sdkStatus === 'unauthorized'
           ? sdkError || 'No Plivo calling number is authorized for your account.'
           : sdkStatus === 'error'
-          ? sdkError || 'Plivo Browser SDK registration failed.'
+          ? sdkError || 'Plivo Browser SDK connection error.'
           : sdkError || 'Configure PLIVO_AUTH_ID, PLIVO_AUTH_TOKEN, and PLIVO_APPLICATION_ID on the server to place live calls.';
       toast.error('Plivo Browser SDK is not connected', { description });
       return;
@@ -754,7 +994,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                 <div className="min-w-0">
                   <p className="text-xs font-semibold truncate">AetherX Voice · {callerId}</p>
                   <p className="text-[10px] text-slate-400 truncate">
-                    {sdkReady ? `Registered: ${sdkIdentity}` : 'Plivo credentials required'}
+                    {sdkReady
+                      ? `Plivo Live · ${sdkIdentity}`
+                      : sdkStatus === 'checking'
+                      ? 'Connecting…'
+                      : sdkStatus === 'reconnecting'
+                      ? 'Reconnecting…'
+                      : sdkStatus === 'unauthorized'
+                      ? 'Not Authorised'
+                      : sdkStatus === 'error'
+                      ? 'Connection Error'
+                      : 'Plivo credentials required'}
                   </p>
                 </div>
               </div>
@@ -908,10 +1158,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                       <span>
                         {sdkStatus === 'checking'
                           ? 'Connecting to Plivo WebRTC gateway…'
+                          : sdkStatus === 'reconnecting'
+                          ? 'Reconnecting to Plivo WebRTC gateway…'
                           : sdkStatus === 'unauthorized'
                           ? sdkError || 'No Plivo calling number authorized for this account.'
                           : sdkStatus === 'error'
-                          ? `Plivo SDK Error: ${sdkError || 'Registration failed'}`
+                          ? `Connection Error: ${sdkError || 'Registration failed'}`
                           : sdkError || 'Live calling requires Plivo server env vars. Configure in Telecalling → Plivo Config.'}
                       </span>
                     </div>

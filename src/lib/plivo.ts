@@ -186,13 +186,14 @@ export function createBrowserAccessToken(username: string, uid?: string) {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
+  const tokenNonce = crypto.randomBytes(4).toString('hex');
   const header = {
     alg: 'HS256',
     typ: 'JWT',
     cty: 'plivo;v=1',
   };
   const payload = {
-    jti: uid || `${username}-${nowSec}`,
+    jti: `${uid || username}-${nowSec}-${tokenNonce}`,
     iss: authId,
     sub: username,
     ...(applicationId ? { app: applicationId } : {}),
