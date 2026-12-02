@@ -120,6 +120,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const sessionUser = state.session;
 
   const plivoClientRef = useRef<any>(null);
+  const tokenExpiresAtRef = useRef<number>(0);
+  const refreshTokenFnRef = useRef<((trigger: string, opts?: { force?: boolean }) => Promise<void>) | null>(null);
   const [sdkReady, setSdkReady] = useState(false);
   const [sdkStatus, setSdkStatus] = useState<PlivoSdkStatus>('checking');
   const [sdkIdentity, setSdkIdentity] = useState('');
@@ -226,6 +228,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (proactiveTimer) clearTimeout(proactiveTimer);
       const ttlMs = Math.max(60_000, (expiresInSec || 3600) * 1000);
       tokenExpiresAt = Date.now() + ttlMs;
+      tokenExpiresAtRef.current = tokenExpiresAt;
       // Renew 5 minutes (or 20% of TTL) before expiry
       const leadMs = Math.min(300_000, Math.floor(ttlMs * 0.2));
       const delayMs = Math.max(30_000, ttlMs - leadMs);
@@ -442,9 +445,23 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       client.on('onCallFailed', (reason: any) => {
         if (!mounted) return;
+        const msg = String(reason || 'Could not connect call');
         const failed = activeCallRef.current;
         setActiveCall(null);
-        toast.error('Call failed', { description: String(reason || 'Could not connect call') });
+        const isAuthErr =
+          msg.toLowerCase().includes('authentication') ||
+          msg.includes('ACCESS_TOKEN_EXPIRED') ||
+          msg.includes('401') ||
+          msg.includes('407');
+
+        if (isAuthErr) {
+          toast.error('Call failed: Authentication Error', {
+            description: 'Refreshing Plivo session token and re-registering…',
+          });
+        } else {
+          toast.error('Call failed', { description: msg });
+        }
+
         if (failed) {
           setTechResult('Failed');
           setSalesDisp('No Answer');
@@ -453,9 +470,19 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             endTime: new Date().toISOString(),
           });
         }
-        if (pendingRefreshAfterCall) {
+        if (pendingRefreshAfterCall || isAuthErr) {
           pendingRefreshAfterCall = false;
-          void refreshTokenAndLogin('post_call_failed', { force: true });
+          if (isAuthErr) {
+            try {
+              client.logout?.();
+            } catch {
+              // ignore
+            }
+          }
+          if (retryCount < MAX_RETRIES) {
+            retryCount += 1;
+            void refreshTokenAndLogin(isAuthErr ? 'call_auth_error' : 'post_call_failed', { force: true });
+          }
         }
       });
 
@@ -541,6 +568,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           const client = await ensureSdkClient();
           if (!mounted || manualLogout) return;
 
+          // If already registered with an active SIP UA, update the JWT in place without spawning a duplicate UA
+          if (
+            client.isRegistered?.() &&
+            client.phone &&
+            typeof client._initJWTParams === 'function' &&
+            _trigger !== 'call_auth_error'
+          ) {
+            const ok = client._initJWTParams(data.token);
+            if (ok) {
+              client.phone?.registrator?.()?.setExtraHeaders?.([`X-Plivo-Jwt: ${data.token}`]);
+              retryCount = 0;
+              setSdkReady(true);
+              setSdkStatus('registered');
+              if (latestUsername) setSdkIdentity(latestUsername);
+              setSdkError('');
+              return;
+            }
+          }
+
           const initiated = client.loginWithAccessToken(data.token);
           if (initiated === false && mounted) {
             scheduleRetry('Plivo SDK rejected AccessToken format.');
@@ -592,11 +638,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       document.addEventListener('visibilitychange', handleTabReturn);
     }
 
+    refreshTokenFnRef.current = refreshTokenAndLogin;
     void refreshTokenAndLogin('initial_mount', { force: true });
 
     return () => {
       mounted = false;
       manualLogout = true;
+      refreshTokenFnRef.current = null;
+      tokenExpiresAtRef.current = 0;
       clearTimers();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
@@ -659,6 +708,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     if (micPermission === 'denied') {
       const ok = await requestMicPermission();
       if (!ok) return;
+    }
+
+    // Ensure JWT is fresh before placing call so INVITE never carries an expired X-Plivo-Jwt
+    if (
+      tokenExpiresAtRef.current > 0 &&
+      Date.now() >= tokenExpiresAtRef.current - 60_000 &&
+      refreshTokenFnRef.current
+    ) {
+      await refreshTokenFnRef.current('pre_call_check', { force: true });
     }
 
     if (!sdkReady || !plivoClientRef.current) {
