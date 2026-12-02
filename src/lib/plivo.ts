@@ -179,13 +179,38 @@ export async function verifyPlivoConnection() {
   }
 }
 
-export function createBrowserAccessToken(username: string, uid?: string) {
+export async function createBrowserAccessToken(username: string, uid?: string) {
   const { authId, authToken, applicationId } = getPlivoEnv();
   if (!authId || !authToken) {
     throw new Error('Plivo credentials are not configured on the server.');
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
+  const expiresIn = 3600;
+
+  try {
+    const client: any = new plivo.Client(authId, authToken);
+    if (client?.token?.create) {
+      const apiRes = await client.token.create(authId, {
+        sub: username,
+        ...(applicationId ? { app: applicationId } : {}),
+        nbf: nowSec - 60,
+        exp: nowSec + expiresIn,
+        incoming_allow: true,
+        outgoing_allow: true,
+      });
+      if (apiRes?.token) {
+        return {
+          token: apiRes.token as string,
+          username,
+          expiresIn,
+        };
+      }
+    }
+  } catch {
+    // Fall back to local HS256 JWT signing below
+  }
+
   const tokenNonce = crypto.randomBytes(4).toString('hex');
   const header = {
     alg: 'HS256',
@@ -198,14 +223,8 @@ export function createBrowserAccessToken(username: string, uid?: string) {
     sub: username,
     ...(applicationId ? { app: applicationId } : {}),
     nbf: nowSec - 60,
-    exp: nowSec + 3600,
+    exp: nowSec + expiresIn,
     per: {
-      voice: {
-        incoming_allow: true,
-        outgoing_allow: true,
-      },
-    },
-    grants: {
       voice: {
         incoming_allow: true,
         outgoing_allow: true,
@@ -223,7 +242,7 @@ export function createBrowserAccessToken(username: string, uid?: string) {
   return {
     token: `${signingInput}.${signature}`,
     username,
-    expiresIn: 3600,
+    expiresIn,
   };
 }
 

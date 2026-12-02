@@ -40,7 +40,7 @@ export async function POST() {
       .toLowerCase()
       .replace(/[^a-z0-9]/g, '');
     const username = `aetherx_${cleanIdentity || 'agent'}`;
-    const { token, expiresIn } = createBrowserAccessToken(username, user.id);
+    const { token, expiresIn } = await createBrowserAccessToken(username, user.id);
     const { applicationId } = getPlivoEnv();
 
     return NextResponse.json(

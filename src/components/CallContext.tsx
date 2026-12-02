@@ -81,6 +81,7 @@ interface CallContextValue {
   closeDialer: () => void;
   minimizeDialer: () => void;
   restoreDialer: () => void;
+  reconnectSdk: () => Promise<void>;
   startCall: (target: CallTarget) => Promise<void>;
   answerIncoming: () => void;
   rejectIncoming: () => void;
@@ -443,25 +444,57 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         }
       });
 
-      client.on('onCallFailed', (reason: any) => {
+      client.on('onCallFailed', (reason: any, callInfo: any) => {
         if (!mounted) return;
-        const msg = String(reason || 'Could not connect call');
+        const rawReason = String(reason || 'Could not connect call');
+        const detailParts = [
+          callInfo?.cause,
+          callInfo?.reason,
+          callInfo?.errorCode ? `code ${callInfo.errorCode}` : '',
+        ].filter(Boolean);
+        const fullDetail = detailParts.length > 0 ? `${rawReason} (${detailParts.join(' · ')})` : rawReason;
+        const safeCallInfo = callInfo
+          ? {
+              ...callInfo,
+              extraHeaders: callInfo.extraHeaders
+                ? { ...callInfo.extraHeaders, 'X-Plivo-Jwt': callInfo.extraHeaders['X-Plivo-Jwt'] ? '[REDACTED]' : undefined }
+                : undefined,
+            }
+          : undefined;
+        console.error('[Plivo onCallFailed]', JSON.stringify({ reason: rawReason, callInfo: safeCallInfo }));
+
         const failed = activeCallRef.current;
         setActiveCall(null);
         const isAuthErr =
-          msg.toLowerCase().includes('authentication') ||
-          msg.includes('ACCESS_TOKEN_EXPIRED') ||
-          msg.includes('401') ||
-          msg.includes('407');
+          rawReason.toLowerCase().includes('authentication') ||
+          rawReason.includes('ACCESS_TOKEN') ||
+          rawReason.includes('INVALID_ACCESS_TOKEN') ||
+          rawReason.includes('401') ||
+          rawReason.includes('407');
 
         if (isAuthErr) {
-          toast.error('Call failed: Authentication Error', {
-            description: 'Refreshing Plivo session token and re-registering…',
+          setSdkReady(false);
+          setSdkStatus('reconnecting');
+          setSdkError(fullDetail);
+          toast.error(`Plivo call auth failed: ${fullDetail}`, {
+            description: 'Re-authenticating Plivo Browser SDK with a fresh JWT (call was not logged).',
           });
-        } else {
-          toast.error('Call failed', { description: msg });
+          pendingRefreshAfterCall = false;
+          try {
+            client.logout?.();
+          } catch {
+            // ignore
+          }
+          if (retryCount < MAX_RETRIES) {
+            retryCount += 1;
+            void refreshTokenAndLogin('call_auth_error', { force: true });
+          } else {
+            setSdkStatus('error');
+          }
+          return;
         }
 
+        toast.error('Call failed', { description: fullDetail });
         if (failed) {
           setTechResult('Failed');
           setSalesDisp('No Answer');
@@ -470,19 +503,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             endTime: new Date().toISOString(),
           });
         }
-        if (pendingRefreshAfterCall || isAuthErr) {
+        if (pendingRefreshAfterCall) {
           pendingRefreshAfterCall = false;
-          if (isAuthErr) {
-            try {
-              client.logout?.();
-            } catch {
-              // ignore
-            }
-          }
-          if (retryCount < MAX_RETRIES) {
-            retryCount += 1;
-            void refreshTokenAndLogin(isAuthErr ? 'call_auth_error' : 'post_call_failed', { force: true });
-          }
+          void refreshTokenAndLogin('post_call_failed', { force: true });
         }
       });
 
@@ -976,6 +999,11 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     closeDialer,
     minimizeDialer,
     restoreDialer,
+    reconnectSdk: async () => {
+      if (refreshTokenFnRef.current) {
+        await refreshTokenFnRef.current('manual_retry', { force: true });
+      }
+    },
     startCall,
     answerIncoming,
     rejectIncoming,
@@ -1211,19 +1239,30 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                   </div>
 
                   {!sdkReady && (
-                    <div className="p-2.5 rounded-xl bg-[#E7A23A]/12 border border-[#E7A23A]/30 text-[11px] text-[#8a5d14] flex items-start gap-2">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>
-                        {sdkStatus === 'checking'
-                          ? 'Connecting to Plivo WebRTC gateway…'
-                          : sdkStatus === 'reconnecting'
-                          ? 'Reconnecting to Plivo WebRTC gateway…'
-                          : sdkStatus === 'unauthorized'
-                          ? sdkError || 'No Plivo calling number authorized for this account.'
-                          : sdkStatus === 'error'
-                          ? `Connection Error: ${sdkError || 'Registration failed'}`
-                          : sdkError || 'Live calling requires Plivo server env vars. Configure in Telecalling → Plivo Config.'}
-                      </span>
+                    <div className="p-2.5 rounded-xl bg-[#E7A23A]/12 border border-[#E7A23A]/30 text-[11px] text-[#8a5d14] flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          {sdkStatus === 'checking'
+                            ? 'Connecting to Plivo WebRTC gateway…'
+                            : sdkStatus === 'reconnecting'
+                            ? 'Reconnecting to Plivo WebRTC gateway…'
+                            : sdkStatus === 'unauthorized'
+                            ? sdkError || 'No Plivo calling number authorized for this account.'
+                            : sdkStatus === 'error'
+                            ? `Connection Error: ${sdkError || 'Registration failed'}`
+                            : sdkError || 'Live calling requires Plivo server env vars. Configure in Telecalling → Plivo Config.'}
+                        </span>
+                      </div>
+                      {(sdkStatus === 'error' || sdkStatus === 'reconnecting') && (
+                        <button
+                          type="button"
+                          onClick={() => refreshTokenFnRef.current?.('manual_retry', { force: true })}
+                          className="shrink-0 font-semibold text-brand hover:underline"
+                        >
+                          Retry
+                        </button>
+                      )}
                     </div>
                   )}
 
