@@ -2,10 +2,15 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { localDb } from '@/db';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   const user = await getSessionUser();
   if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Unauthorized' },
+      { status: 401, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
+    );
   }
 
   const all = localDb.getAll();
@@ -123,7 +128,11 @@ export async function GET() {
       'White-Label': ['Pro'],
       'Meta Integration': ['Pro'],
     },
-  });
+  },
+  {
+    headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' },
+  }
+  );
 }
 
 export async function POST(request: Request) {

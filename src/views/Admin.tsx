@@ -177,11 +177,15 @@ export default function AdminView() {
   };
 
   const handleLogout = async () => {
+    if (store.logout) {
+      await store.logout();
+      return;
+    }
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
     } catch {}
-    router.push('/login');
-    router.refresh();
+    store.set('session', null);
+    window.location.href = '/login';
   };
 
   return (

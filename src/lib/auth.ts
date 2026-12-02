@@ -243,12 +243,30 @@ export async function getSessionUser() {
     const payload = verifySessionToken(token);
     if (!payload) return null;
 
+    // Sliding session renewal when more than half of SESSION_MAX_AGE has elapsed
+    if (payload.exp && payload.exp - Date.now() < (SESSION_MAX_AGE * 1000) / 2) {
+      try {
+        const renewedExp = Date.now() + SESSION_MAX_AGE * 1000;
+        const renewedToken = signSessionToken({ ...payload, exp: renewedExp });
+        cookieStore.set(SESSION_COOKIE_NAME, renewedToken, {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production',
+          sameSite: 'lax',
+          maxAge: SESSION_MAX_AGE,
+          path: '/',
+        });
+      } catch {
+        // Cookie mutation may not be allowed in Server Component render; safe to ignore
+      }
+    }
+
     return {
       id: payload.id,
       name: payload.name,
       email: payload.email,
-      role: payload.role,
+      role: payload.role === 'Super Admin' ? 'Developer' : payload.role,
       designation: payload.designation,
+      assignedCallerId: payload.assignedCallerId || '',
       phone: payload.phone,
       avatar: payload.avatar,
       orgId: payload.orgId,
@@ -261,6 +279,13 @@ export async function getSessionUser() {
 export async function logoutUser() {
   try {
     const cookieStore = cookies();
+    cookieStore.set(SESSION_COOKIE_NAME, '', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 0,
+      path: '/',
+    });
     cookieStore.delete(SESSION_COOKIE_NAME);
   } catch (err) {
     // ignore

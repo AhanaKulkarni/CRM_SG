@@ -161,3 +161,173 @@ export function mapRowToCrmLead(
     created: todayIso,
   };
 }
+
+export type LeadMappingFieldKey =
+  | 'name'
+  | 'phone'
+  | 'company'
+  | 'email'
+  | 'city'
+  | 'source'
+  | 'priority'
+  | 'value'
+  | 'owner'
+  | 'notes';
+
+export const CRM_LEAD_MAPPING_FIELDS: Array<{
+  key: LeadMappingFieldKey;
+  label: string;
+  required?: boolean;
+  aliases: string[];
+}> = [
+  { key: 'name', label: 'Name', required: true, aliases: ['full name', 'name', 'founder name', 'contact name', 'company name'] },
+  { key: 'phone', label: 'Phone', required: true, aliases: ['mobile number', 'phone', 'mobile', 'contact number', 'phone number', 'tel'] },
+  { key: 'company', label: 'Company', aliases: ['company name', 'company', 'organization', 'startup name', 'business'] },
+  { key: 'email', label: 'Email', aliases: ['email', 'work email', 'email address', 'e-mail'] },
+  { key: 'city', label: 'City', aliases: ['city', 'location', 'state', 'region'] },
+  { key: 'source', label: 'Source', aliases: ['source', 'lead source', 'channel'] },
+  { key: 'priority', label: 'Priority', aliases: ['priority', 'urgency'] },
+  { key: 'value', label: 'Deal Value', aliases: ['value', 'deal value', 'seeking amout', 'seeking amount', 'amount'] },
+  { key: 'owner', label: 'Assigned Caller', aliases: ['owner', 'assigned to', 'assigned caller', 'caller', 'agent'] },
+  { key: 'notes', label: 'Notes', aliases: ['notes', 'description', 'tagline', 'comments'] },
+];
+
+export type ColumnMapping = Partial<Record<LeadMappingFieldKey, string>>;
+
+export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
+  const mapping: ColumnMapping = {};
+  const cleanHeaders = headers.map((h) => h.trim()).filter(Boolean);
+  for (const field of CRM_LEAD_MAPPING_FIELDS) {
+    for (const alias of field.aliases) {
+      const exact = cleanHeaders.find((h) => h.toLowerCase() === alias);
+      if (exact) {
+        mapping[field.key] = exact;
+        break;
+      }
+    }
+    if (!mapping[field.key]) {
+      const partial = cleanHeaders.find((h) =>
+        field.aliases.some((alias) => h.toLowerCase().includes(alias))
+      );
+      if (partial) mapping[field.key] = partial;
+    }
+  }
+  return mapping;
+}
+
+export function mapRowWithMapping(
+  row: Record<string, any>,
+  mapping: ColumnMapping,
+  opts: { defaultOwner?: string; isCaller?: boolean; todayIso?: string } = {}
+) {
+  const base = mapRowToCrmLead(row, opts);
+  const pick = (key: LeadMappingFieldKey) => {
+    const col = mapping[key];
+    if (!col) return '';
+    const v = row[col];
+    return v !== undefined && v !== null ? String(v).trim() : '';
+  };
+
+  const mappedCompany = pick('company') || base.company;
+  const mappedEmail = pick('email') || base.email;
+  const countryCode = getField(row, 'Country Code', 'country_code') || '91';
+  const rawMappedPhone = pick('phone');
+  const mappedPhone = rawMappedPhone ? normalizeLeadPhone(rawMappedPhone, countryCode) : base.phone;
+  const mappedName = pick('name') || (mapping.company ? mappedCompany : '') || base.name;
+  const mappedCity = pick('city') || base.city;
+  const rawSource = pick('source');
+  const mappedSource = SOURCES.includes(rawSource) ? rawSource : base.source;
+  const rawPriority = pick('priority');
+  const mappedPriority = PRIORITIES.includes(rawPriority) ? rawPriority : base.priority;
+  const rawVal = pick('value');
+  const mappedValue = rawVal ? parseValueEstimate(rawVal, rawVal) : base.value;
+  const rawOwner = pick('owner');
+  const mappedOwner = opts.isCaller ? opts.defaultOwner || '' : rawOwner || opts.defaultOwner || base.owner;
+  const mappedNotes = pick('notes') || base.notes;
+
+  return {
+    ...base,
+    name: mappedName,
+    company: mappedCompany,
+    email: mappedEmail,
+    phone: mappedPhone,
+    city: mappedCity,
+    source: mappedSource,
+    priority: mappedPriority,
+    value: mappedValue,
+    owner: mappedOwner,
+    status: mappedOwner ? 'Assigned' : 'New',
+    notes: mappedNotes,
+  };
+}
+
+export function isDuplicateLeadRecord(lead: any, existingList: any[]): boolean {
+  const cleanPhone = String(lead.phone || '').replace(/\D/g, '').slice(-10);
+  const cleanEmail = String(lead.email || '').trim().toLowerCase();
+  const cleanName = String(lead.name || '').trim().toLowerCase();
+  const cleanCompany = String(lead.company || '').trim().toLowerCase();
+
+  return existingList.some((existing) => {
+    const exPhone = String(existing.phone || '').replace(/\D/g, '').slice(-10);
+    const exEmail = String(existing.email || '').trim().toLowerCase();
+    const exName = String(existing.name || '').trim().toLowerCase();
+    const exCompany = String(existing.company || '').trim().toLowerCase();
+
+    if (cleanPhone && exPhone && cleanPhone === exPhone) return true;
+    if (cleanEmail && exEmail && cleanEmail === exEmail) return true;
+    if (cleanName && cleanCompany && exName === cleanName && exCompany === cleanCompany) return true;
+    return false;
+  });
+}
+
+export function validateLeadCandidate(
+  candidate: any,
+  existingLeads: any[],
+  batchLeads: any[] = []
+): { status: 'ready' | 'duplicate' | 'invalid'; reason?: string } {
+  const name = String(candidate.name || '').trim();
+  const phoneDigits = String(candidate.phone || '').replace(/\D/g, '');
+  const email = String(candidate.email || '').trim();
+
+  if (!name) {
+    return { status: 'invalid', reason: 'Missing required Name' };
+  }
+  if (!phoneDigits || phoneDigits.length < 7) {
+    return { status: 'invalid', reason: 'Missing or invalid Phone number (need at least 7 digits)' };
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { status: 'invalid', reason: 'Invalid Email format' };
+  }
+  if (isDuplicateLeadRecord(candidate, existingLeads)) {
+    return { status: 'duplicate', reason: 'Already exists in CRM (matching phone, email, or name+company)' };
+  }
+  if (isDuplicateLeadRecord(candidate, batchLeads)) {
+    return { status: 'duplicate', reason: 'Duplicate row within uploaded file' };
+  }
+  return { status: 'ready' };
+}
+
+export function buildFailedReportCsv(
+  rows: Array<{ rowNumber: number; status: string; reason: string; lead: any }>
+): string {
+  const escape = (val: any) => {
+    const s = String(val ?? '');
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ['Row', 'Status', 'Reason', 'Name', 'Company', 'Phone', 'Email', 'Assigned Caller'].join(',');
+  const lines = rows.map((r) =>
+    [
+      r.rowNumber,
+      r.status,
+      r.reason,
+      r.lead?.name || '',
+      r.lead?.company || '',
+      r.lead?.phone || '',
+      r.lead?.email || '',
+      r.lead?.owner || '',
+    ]
+      .map(escape)
+      .join(',')
+  );
+  return [header, ...lines].join('\r\n');
+}

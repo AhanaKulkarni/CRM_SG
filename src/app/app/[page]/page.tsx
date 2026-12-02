@@ -43,18 +43,26 @@ const ADMIN_ONLY_PAGES = [
 const DEVELOPER_ONLY_PAGES = ['integrations', 'white-label'];
 
 function RoleGuard({ page, children }: { page: string; children: React.ReactNode }) {
-  const { state } = useStore();
+  const { state, loading } = useStore();
   const router = useRouter();
   const role = state.session?.role;
 
   useEffect(() => {
+    if (loading) return;
+    if (!state.session) {
+      router.replace('/login');
+      return;
+    }
     if (role && role !== 'Developer' && DEVELOPER_ONLY_PAGES.includes(page)) {
       router.replace(role === 'Caller' ? '/app/leads' : '/app/overview');
     } else if (role && role !== 'Admin' && role !== 'Developer' && ADMIN_ONLY_PAGES.includes(page)) {
       router.replace('/app/leads');
     }
-  }, [role, page, router]);
+  }, [loading, state.session, role, page, router]);
 
+  if (loading || !state.session) {
+    return null;
+  }
   if (role && role !== 'Developer' && DEVELOPER_ONLY_PAGES.includes(page)) {
     return null;
   }

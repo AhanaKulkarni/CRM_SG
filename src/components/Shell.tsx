@@ -426,7 +426,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   const [help, setHelp] = useState(false);
 
   const unread = (state.notifications || []).filter((n: any) => !n.read).length;
-  const me = state.session || { name: 'Admin', email: 'admin@aetherx.app', role: 'Admin' };
+  const me = state.session || { name: store.loading ? 'Loading…' : 'Guest', email: '', role: '' };
 
   const switchOrg = (o: any) => {
     store.set('brand', (b: any) => ({
@@ -441,12 +441,17 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
   };
 
   const handleLogout = async () => {
+    if (store.logout) {
+      await store.logout();
+      return;
+    }
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
     } catch {
       // ignore
     }
-    router.push('/login');
+    store.set('session', null);
+    window.location.href = '/login';
   };
 
   return (

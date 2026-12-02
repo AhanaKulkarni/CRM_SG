@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, Building2, UserPlus, LogIn, Lock, Mail, User } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { BrandMark } from '@/components/Shell';
@@ -18,6 +18,13 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+
+  useEffect(() => {
+    if (!store.loading && store.state.session) {
+      const role = store.state.session.role;
+      window.location.replace(role === 'Developer' ? '/admin' : role === 'Caller' ? '/app/leads' : '/app/overview');
+    }
+  }, [store.loading, store.state.session]);
 
   const submit = async (e?: React.FormEvent, customEmail?: string, customPw?: string, targetRoute = '/app/overview') => {
     if (e) e.preventDefault();

@@ -374,6 +374,20 @@ class LocalDbRepository {
     return rec;
   }
 
+  insertMany(collection: string, items: any[]) {
+    if (!this.data[collection]) this.data[collection] = [];
+    const now = new Date().toISOString();
+    const created = items.map((item) => ({
+      id: item.id || crypto.randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+      ...item,
+    }));
+    this.data[collection] = [...created.slice().reverse(), ...this.data[collection]];
+    this.persist();
+    return created;
+  }
+
   update(collection: string, id: string, patch: any) {
     if (!this.data[collection]) return null;
     const index = this.data[collection].findIndex((x: any) => x.id === id);

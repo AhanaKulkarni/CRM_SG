@@ -67,7 +67,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const fetchCrmData = async () => {
     try {
-      const res = await fetch('/api/crm/data');
+      const res = await fetch('/api/crm/data', { cache: 'no-store' });
+      if (res.status === 401) {
+        setState((prev: any) => ({ ...prev, session: null }));
+        if (
+          typeof window !== 'undefined' &&
+          (window.location.pathname.startsWith('/app') || window.location.pathname.startsWith('/admin'))
+        ) {
+          window.location.replace('/login');
+        }
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         setState((prev: any) => ({
@@ -204,6 +214,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const logout = async () => {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
+      } catch {
+        // ignore
+      }
+      setState((s: any) => ({ ...s, session: null }));
+      if (typeof window !== 'undefined') {
+        window.location.href = '/login';
+      }
+    };
+
     return {
       state,
       loading,
@@ -214,6 +236,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       notify,
       log,
       reset,
+      logout,
       refresh: fetchCrmData,
     };
   }, [state, loading]);

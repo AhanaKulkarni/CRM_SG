@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useParams } from 'next/navigation';
 import { toast } from 'sonner';
@@ -23,7 +23,15 @@ import {
 import { useStore } from '@/lib/store';
 import { useCall } from '@/components/CallContext';
 import { FIELDS, STAGES, SOURCES, PRIORITIES } from '@/lib/fields';
-import { parseCsvRecords, mapRowToCrmLead } from '@/lib/leadImport';
+import {
+  parseCsvRecords,
+  CRM_LEAD_MAPPING_FIELDS,
+  autoDetectColumnMapping,
+  mapRowWithMapping,
+  validateLeadCandidate,
+  buildFailedReportCsv,
+  type ColumnMapping,
+} from '@/lib/leadImport';
 import {
   Card,
   CardHead,
@@ -167,8 +175,21 @@ export function LeadsView() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [parsedRows, setParsedRows] = useState<Record<string, any>[]>([]);
+  const [bulkFileName, setBulkFileName] = useState('');
+  const [bulkHeaders, setBulkHeaders] = useState<string[]>([]);
+  const [columnMapping, setColumnMapping] = useState<ColumnMapping>({});
+  const [bulkError, setBulkError] = useState('');
   const [bulkOwner, setBulkOwner] = useState('');
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [importReport, setImportReport] = useState<{
+    total: number;
+    imported: number;
+    duplicates: number;
+    invalid: number;
+    failed: number;
+    failedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }>;
+  } | null>(null);
 
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
@@ -178,6 +199,32 @@ export function LeadsView() {
   const leads = isCaller
     ? allLeads.filter((l: any) => l.owner === currentUser || !l.owner)
     : allLeads;
+
+  const bulkPreview = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const accepted: any[] = [];
+    const entries = parsedRows.map((rawRow, idx) => {
+      const lead = mapRowWithMapping(rawRow, columnMapping, {
+        defaultOwner: isCaller ? currentUser : bulkOwner,
+        isCaller,
+        todayIso: today,
+      });
+      const check = validateLeadCandidate(lead, allLeads, accepted);
+      if (check.status === 'ready') accepted.push(lead);
+      return {
+        rowNumber: idx + 1,
+        lead,
+        status: check.status,
+        reason: check.reason || '',
+      };
+    });
+    return {
+      entries,
+      readyCount: entries.filter((e) => e.status === 'ready').length,
+      duplicateCount: entries.filter((e) => e.status === 'duplicate').length,
+      invalidCount: entries.filter((e) => e.status === 'invalid').length,
+    };
+  }, [parsedRows, columnMapping, isCaller, currentUser, bulkOwner, allLeads]);
 
   const closedStatuses = ['Won', 'Lost', 'Converted', 'Not Interested', 'Do Not Call'];
   const open = leads.filter((l: any) => !closedStatuses.includes(l.status));
@@ -474,9 +521,11 @@ export function LeadsView() {
 
       <Modal
         open={bulkOpen}
-        onClose={() => setBulkOpen(false)}
+        onClose={() => {
+          if (!importing) setBulkOpen(false);
+        }}
         title="Bulk import leads (Excel / CSV)"
-        description="Upload .xlsx, .xls, or .csv in your StartAppGuru export format or standard CRM format."
+        description="Upload .xlsx, .xls, or .csv, map columns to CRM fields, preview validation, and import."
         testid="bulk-leads-modal"
       >
         <div className="space-y-4">
@@ -512,25 +561,50 @@ export function LeadsView() {
                 type="file"
                 accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                 className="block w-full text-xs text-[#778196] file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-brand file:text-white hover:file:opacity-90 cursor-pointer"
+                data-testid="bulk-leads-file-input"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
+                  setBulkError('');
+                  setImportReport(null);
+                  setBulkFileName(file.name);
                   const lower = file.name.toLowerCase();
-                  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
-                    const XLSX = await import('xlsx');
-                    const buf = await file.arrayBuffer();
-                    const wb = XLSX.read(buf, { type: 'array' });
-                    const firstSheet = wb.Sheets[wb.SheetNames[0]];
-                    const jsonRows = XLSX.utils.sheet_to_json<Record<string, any>>(firstSheet, { defval: '' });
-                    setParsedRows(jsonRows);
-                    setCsvText(`[Excel file loaded: ${file.name} — ${jsonRows.length} rows]`);
-                    toast.success(`Loaded ${jsonRows.length} rows from ${file.name}`);
-                  } else {
-                    const text = await file.text();
-                    setCsvText(text);
-                    const rows = parseCsvRecords(text);
+                  try {
+                    let rows: Record<string, any>[] = [];
+                    if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+                      const XLSX = await import('xlsx');
+                      const buf = await file.arrayBuffer();
+                      const wb = XLSX.read(buf, { type: 'array' });
+                      if (!wb.SheetNames.length) {
+                        throw new Error('The uploaded Excel workbook contains no sheets.');
+                      }
+                      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+                      rows = XLSX.utils.sheet_to_json<Record<string, any>>(firstSheet, { defval: '' });
+                      setCsvText(`[Excel file loaded: ${file.name} — ${rows.length} rows]`);
+                    } else if (lower.endsWith('.csv')) {
+                      const text = await file.text();
+                      setCsvText(text);
+                      rows = parseCsvRecords(text);
+                    } else {
+                      throw new Error('Unsupported file format. Please upload a .csv, .xlsx, or .xls file.');
+                    }
+
+                    if (rows.length === 0) {
+                      throw new Error(`No data rows found in ${file.name}. Ensure the first row contains column headers.`);
+                    }
+
+                    const headers = Object.keys(rows[0] || {}).filter(Boolean);
                     setParsedRows(rows);
+                    setBulkHeaders(headers);
+                    setColumnMapping(autoDetectColumnMapping(headers));
                     toast.success(`Loaded ${rows.length} rows from ${file.name}`);
+                  } catch (err: any) {
+                    const msg = err?.message || 'Failed to parse uploaded file.';
+                    setParsedRows([]);
+                    setBulkHeaders([]);
+                    setColumnMapping({});
+                    setBulkError(msg);
+                    toast.error(msg);
                   }
                 }}
               />
@@ -543,6 +617,7 @@ export function LeadsView() {
                   className={inputCls}
                   value={bulkOwner}
                   onChange={(e) => setBulkOwner(e.target.value)}
+                  data-testid="bulk-leads-owner-select"
                 >
                   <option value="">Unassigned (or from file)</option>
                   {(state.employees || []).map((emp: any) => (
@@ -557,77 +632,236 @@ export function LeadsView() {
 
           <label className="block">
             <span className="block text-xs font-semibold text-[#778196] mb-1.5">
-              Or paste CSV text {parsedRows.length > 0 && `(${parsedRows.length} rows detected)`}
+              Or paste CSV text {parsedRows.length > 0 && `(${parsedRows.length} rows detected${bulkFileName ? ` from ${bulkFileName}` : ''})`}
             </span>
             <textarea
-              className={`${inputCls} h-32 py-2.5 font-mono text-xs`}
+              className={`${inputCls} h-24 py-2 font-mono text-xs`}
               placeholder="Paste StartAppGuru CSV export or standard CSV rows here…"
               value={csvText}
               onChange={(e) => {
                 const val = e.target.value;
                 setCsvText(val);
+                setBulkError('');
+                setImportReport(null);
                 if (!val.startsWith('[Excel file loaded:')) {
-                  setParsedRows(parseCsvRecords(val));
+                  const rows = parseCsvRecords(val);
+                  setParsedRows(rows);
+                  const headers = rows[0] ? Object.keys(rows[0]).filter(Boolean) : [];
+                  setBulkHeaders(headers);
+                  setColumnMapping(autoDetectColumnMapping(headers));
                 }
               }}
               data-testid="bulk-leads-textarea"
             />
           </label>
 
+          {bulkError && (
+            <div className="p-3 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 text-xs text-[#E15B63]" data-testid="bulk-leads-error">
+              {bulkError}
+            </div>
+          )}
+
+          {bulkHeaders.length > 0 && parsedRows.length > 0 && (
+            <div className="space-y-3 p-3 rounded-xl neu-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#1C2433]">Column Mapping (auto-detected)</p>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <Badge tone="success">Ready: {bulkPreview.readyCount}</Badge>
+                  <Badge tone="warning">Duplicate: {bulkPreview.duplicateCount}</Badge>
+                  <Badge tone="danger">Invalid: {bulkPreview.invalidCount}</Badge>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {CRM_LEAD_MAPPING_FIELDS.slice(0, 6).map((field) => (
+                  <label key={field.key} className="block">
+                    <span className="block text-[10px] font-semibold text-[#778196] mb-1">
+                      {field.label} {field.required ? '*' : ''}
+                    </span>
+                    <select
+                      className="w-full h-8 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                      value={columnMapping[field.key] || ''}
+                      onChange={(e) =>
+                        setColumnMapping((prev) => ({ ...prev, [field.key]: e.target.value }))
+                      }
+                    >
+                      <option value="">-- Auto / None --</option>
+                      {bulkHeaders.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+
+              <div className="max-h-40 overflow-auto rounded-lg border border-[#E1E5ED] bg-white/70">
+                <table className="w-full text-[11px] text-left">
+                  <thead className="bg-[#EEF1F6] text-[#778196] sticky top-0">
+                    <tr>
+                      <th className="px-2 py-1.5">#</th>
+                      <th className="px-2 py-1.5">Name</th>
+                      <th className="px-2 py-1.5">Phone</th>
+                      <th className="px-2 py-1.5">Owner</th>
+                      <th className="px-2 py-1.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E1E5ED]">
+                    {bulkPreview.entries.slice(0, 10).map((item) => (
+                      <tr key={item.rowNumber}>
+                        <td className="px-2 py-1 text-[#778196]">{item.rowNumber}</td>
+                        <td className="px-2 py-1 font-medium text-[#1C2433] truncate max-w-[110px]">{item.lead.name || '—'}</td>
+                        <td className="px-2 py-1 tabular-nums text-[#1C2433]">{item.lead.phone || '—'}</td>
+                        <td className="px-2 py-1 text-[#778196] truncate max-w-[85px]">{item.lead.owner || 'Unassigned'}</td>
+                        <td className="px-2 py-1">
+                          <span
+                            className={
+                              item.status === 'ready'
+                                ? 'text-[#26A879] font-semibold'
+                                : item.status === 'duplicate'
+                                ? 'text-[#E7A23A] font-semibold'
+                                : 'text-[#E15B63] font-semibold'
+                            }
+                            title={item.reason}
+                          >
+                            {item.status === 'ready' ? 'Ready' : item.status === 'duplicate' ? 'Duplicate' : 'Invalid'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {bulkPreview.entries.length > 10 && (
+                  <p className="text-[10px] text-[#778196] px-2 py-1 bg-[#EEF1F6]/60">
+                    Showing first 10 of {bulkPreview.entries.length} rows
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {importing && (
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-[11px] text-[#778196]">
+                <span>Importing leads to CRM database…</span>
+                <span>{importProgress}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-[#E1E5ED] overflow-hidden">
+                <div
+                  className="h-full bg-brand transition-all duration-300"
+                  style={{ width: `${importProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {importReport && (
+            <div className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 space-y-2 text-xs" data-testid="bulk-leads-report">
+              <p className="font-semibold text-[#1C2433]">
+                Import Complete — {importReport.imported} imported, {importReport.duplicates} duplicate, {importReport.invalid} invalid, {importReport.failed} failed
+              </p>
+              {importReport.failedRows.length > 0 && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 text-brand font-semibold hover:underline"
+                  onClick={() => {
+                    const csv = buildFailedReportCsv(importReport.failedRows);
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `bulk-lead-skipped-report-${todayIso}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Failed / Skipped Report ({importReport.failedRows.length} rows)
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setBulkOpen(false)}>
-              Cancel
+            <Button
+              variant="secondary"
+              disabled={importing}
+              onClick={() => {
+                setBulkOpen(false);
+                setBulkError('');
+              }}
+            >
+              {importReport ? 'Close' : 'Cancel'}
             </Button>
             <Button
               loading={importing}
-              disabled={parsedRows.length === 0 && !csvText.trim()}
+              disabled={importing || (parsedRows.length === 0 && !csvText.trim())}
               data-testid="bulk-leads-submit-btn"
               onClick={async () => {
+                if (importing) return;
                 const rowsToImport =
                   parsedRows.length > 0 ? parsedRows : parseCsvRecords(csvText);
                 if (rowsToImport.length === 0) {
+                  setBulkError('No valid rows detected in file or text.');
                   toast.error('No valid rows detected in file or text');
                   return;
                 }
 
                 setImporting(true);
-                let added = 0;
-                let skipped = 0;
-                const currentLeads = [...(state.leads || [])];
+                setImportProgress(25);
+                setBulkError('');
 
-                for (const rawRow of rowsToImport) {
-                  const candidate = mapRowToCrmLead(rawRow, {
-                    defaultOwner: isCaller ? currentUser : bulkOwner,
-                    isCaller,
-                    todayIso,
+                try {
+                  const mappedPayload = rowsToImport.map((rawRow, idx) => ({
+                    rowNumber: idx + 1,
+                    lead: mapRowWithMapping(rawRow, columnMapping, {
+                      defaultOwner: isCaller ? currentUser : bulkOwner,
+                      isCaller,
+                      todayIso,
+                    }),
+                  }));
+
+                  setImportProgress(60);
+                  const res = await fetch('/api/crm/leads/bulk', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      rows: mappedPayload,
+                      defaultOwner: isCaller ? currentUser : bulkOwner,
+                    }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    throw new Error(data?.error || `Bulk import failed (${res.status})`);
+                  }
+
+                  setImportProgress(100);
+                  await store.refresh();
+
+                  setImportReport({
+                    total: data.total || rowsToImport.length,
+                    imported: data.imported || 0,
+                    duplicates: data.duplicates || 0,
+                    invalid: data.invalid || 0,
+                    failed: data.failed || 0,
+                    failedRows: data.failedRows || [],
                   });
 
-                  if (!candidate.name && !candidate.phone && !candidate.email) {
-                    skipped++;
-                    continue;
-                  }
-
-                  if (checkDuplicateLead(candidate, currentLeads)) {
-                    skipped++;
-                    continue;
-                  }
-
-                  await store.add('leads', candidate);
-                  currentLeads.unshift(candidate);
-                  added++;
+                  toast.success(`Imported ${data.imported || 0} lead(s)`, {
+                    description: `${data.duplicates || 0} duplicate · ${data.invalid || 0} invalid`,
+                  });
+                } catch (err: any) {
+                  const msg = err?.message || 'Bulk import failed';
+                  setBulkError(msg);
+                  toast.error(msg);
+                } finally {
+                  setImporting(false);
                 }
-
-                setImporting(false);
-                setCsvText('');
-                setParsedRows([]);
-                setBulkOpen(false);
-                toast.success(`Imported ${added} lead(s)`, {
-                  description: skipped > 0 ? `${skipped} duplicate or empty row(s) skipped` : 'All rows added to CRM',
-                });
               }}
             >
               <Upload className="w-4 h-4" />
-              Import {parsedRows.length > 0 ? `${parsedRows.length} ` : ''}Leads
+              Import {bulkPreview.readyCount > 0 ? `${bulkPreview.readyCount} Valid ` : ''}Leads
             </Button>
           </div>
         </div>
