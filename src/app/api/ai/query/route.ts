@@ -17,11 +17,15 @@ export async function POST(request: Request) {
   }
 
   const t = query.toLowerCase();
-  const leads = localDb.get('leads');
+  const isCaller = user.role === 'Caller';
+  const rawLeads = localDb.get('leads');
+  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === user.name) : rawLeads;
   const customers = localDb.get('customers');
   const invoices = localDb.get('invoices');
-  const tasks = localDb.get('tasks');
-  const calls = localDb.get('callLogs');
+  const rawTasks = localDb.get('tasks');
+  const tasks = isCaller ? rawTasks.filter((t: any) => t.assignee === user.name) : rawTasks;
+  const rawCalls = localDb.get('callLogs');
+  const calls = isCaller ? rawCalls.filter((c: any) => c.employeeId === user.id || c.agent === user.name) : rawCalls;
   const notes = localDb.get('notes');
   const employees = localDb.get('employees');
 

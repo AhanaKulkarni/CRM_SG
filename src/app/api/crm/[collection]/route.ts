@@ -50,6 +50,9 @@ export async function POST(
 
   try {
     const body = await request.json();
+    if (user.role === 'Caller' && params.collection === 'leads') {
+      body.owner = user.name;
+    }
     const created = localDb.insert(colKey, body);
 
     // Also trigger activity log if applicable

@@ -300,9 +300,9 @@ export function LeadsView() {
     return { groups, totalAllocated, customRequested, reassignCount };
   }, [allocMode, allocQuantity, allocSingleCaller, allocEqualCallers, allocCustomCounts, allocEligibleLeads]);
 
-  // Caller rule: view only own assigned leads (plus unassigned if any)
+  // Caller rule: view ONLY leads explicitly assigned to the logged-in caller (never unassigned)
   const leads = isCaller
-    ? allLeads.filter((l: any) => l.owner === currentUser || !l.owner)
+    ? allLeads.filter((l: any) => l.owner === currentUser)
     : allLeads;
 
   const bulkPreview = useMemo(() => {
@@ -1393,7 +1393,8 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
   const id = leadId || (params?.id as string);
 
   const isCaller = state.session?.role === 'Caller';
-  const lead = (state.leads || []).find((l: any) => l.id === id);
+  const rawLead = (state.leads || []).find((l: any) => l.id === id);
+  const lead = isCaller && rawLead?.owner !== state.session?.name ? null : rawLead;
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
   const [note, setNote] = useState('');

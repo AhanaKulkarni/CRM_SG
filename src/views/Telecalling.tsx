@@ -69,7 +69,7 @@ function Dialer({ selectedLeadId, onSelectLead }: { selectedLeadId?: string; onS
   const currentUser = state.session?.name || 'Agent';
 
   const rawLeads = state.leads || [];
-  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser || !l.owner) : rawLeads;
+  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser) : rawLeads;
   const customers = state.customers || [];
 
   const contacts = [
@@ -464,7 +464,7 @@ export function TelecallingView() {
     : allCalls;
 
   const rawLeads = state.leads || [];
-  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser || !l.owner) : rawLeads;
+  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser) : rawLeads;
 
   const metrics = computeCallMetrics(calls);
   const callsToday = metrics.callsToday;

@@ -56,6 +56,17 @@ export async function PUT(
 
   try {
     const patch = await request.json();
+    if (user.role === 'Caller' && params.collection === 'leads') {
+      const existing = localDb.find('leads', (l: any) => l.id === params.id);
+      if (!existing || existing.owner !== user.name) {
+        return NextResponse.json(
+          { error: 'Forbidden: You can only update leads assigned to you.' },
+          { status: 403 }
+        );
+      }
+      delete patch.owner;
+      delete patch.assignmentHistory;
+    }
     const updated = localDb.update(colKey, params.id, patch);
     if (!updated) {
       return NextResponse.json({ error: 'Record not found' }, { status: 404 });
@@ -95,6 +106,12 @@ export async function DELETE(
   }
 
   try {
+    if (user.role === 'Caller' && params.collection === 'leads') {
+      return NextResponse.json(
+        { error: 'Forbidden: Callers cannot delete leads.' },
+        { status: 403 }
+      );
+    }
     const success = localDb.delete(colKey, params.id);
     if (!success) {
       return NextResponse.json({ error: 'Record not found' }, { status: 404 });

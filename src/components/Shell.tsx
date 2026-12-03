@@ -92,6 +92,7 @@ export const NAV_CALLER = [
   {
     section: 'Workspace',
     items: [
+      ['Dashboard', '/app/overview', LayoutDashboard, 'overview'],
       ['Leads', '/app/leads', Target, 'leads'],
       ['Telecalling', '/app/telecalling', PhoneCall, 'telecalling'],
       ['Tasks & To-Do', '/app/tasks', CheckSquare, 'tasks'],

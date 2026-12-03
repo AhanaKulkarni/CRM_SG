@@ -64,18 +64,35 @@ export default function OverviewView() {
   const [range, setRange] = useState('12M');
   const [selectedCaller, setSelectedCaller] = useState<string>('ALL');
 
-  const leads = state.leads || [];
+  const isCaller = state.session?.role === 'Caller';
+  const currentUserName = state.session?.name || '';
+
+  const rawLeads = state.leads || [];
+  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUserName) : rawLeads;
   const customers = state.customers || [];
   const invoices = state.invoices || [];
   const tasks = state.tasks || [];
   const events = state.events || [];
   const employees = state.employees || [];
   const activity = state.activity || [];
-  const calls = state.calls || [];
+  const rawCalls = state.calls || [];
+  const calls = isCaller
+    ? rawCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUserName)
+    : rawCalls;
   const notifications = state.notifications || [];
+  const reminders = state.reminders || [];
 
   // Computed metrics strictly from real database records
   const totalLeads = leads.length;
+  const assignedLeadsCount = leads.filter((l: any) => Boolean(l.owner)).length;
+  const unassignedLeadsCount = leads.filter((l: any) => !l.owner).length;
+  const contactedLeadsCount = leads.filter(
+    (l: any) =>
+      Boolean(l.lastCalled) ||
+      !['New', 'Assigned'].includes(l.status) ||
+      calls.some((c: any) => c.leadId === l.id || c.contact === l.name)
+  ).length;
+  const pendingLeadsCount = leads.filter((l: any) => ['New', 'Assigned'].includes(l.status)).length;
   const wonLeads = leads.filter((l: any) => ['Won', 'Converted'].includes(l.status)).length;
   const activeCustomers = customers.filter((c: any) => c.status === 'Active').length;
   const convRate = totalLeads > 0 ? ((wonLeads / totalLeads) * 100).toFixed(1) + '%' : '0.0%';
@@ -107,6 +124,37 @@ export default function OverviewView() {
     [calls, callerNames]
   );
   const callsToday = callMetrics.callsToday;
+  const followUpsDueCount = useMemo(() => {
+    const remDue = reminders.filter(
+      (r: any) => !r.done && (!isCaller || r.owner === currentUserName) && (!r.due || r.due <= todayIso)
+    ).length;
+    const callDue = calls.filter((c: any) => Boolean(c.followUp) && c.followUp <= todayIso).length;
+    return remDue + callDue;
+  }, [reminders, calls, isCaller, currentUserName, todayIso]);
+
+  const categoryBreakdown = useMemo(() => {
+    const map: Record<string, { total: number; assigned: number; unassigned: number }> = {};
+    for (const l of leads) {
+      const cat = String(l.company || 'Direct Lead').trim() || 'Direct Lead';
+      if (!map[cat]) map[cat] = { total: 0, assigned: 0, unassigned: 0 };
+      map[cat].total++;
+      if (l.owner) map[cat].assigned++;
+      else map[cat].unassigned++;
+    }
+    return Object.entries(map).sort((a, b) => b[1].total - a[1].total);
+  }, [leads]);
+
+  const callerLeadAllocations = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const e of employees) {
+      if (e.name) map[e.name] = 0;
+    }
+    for (const l of leads) {
+      const key = l.owner || 'Unassigned';
+      map[key] = (map[key] || 0) + 1;
+    }
+    return Object.entries(map);
+  }, [employees, leads]);
 
   // Revenue / Pipeline chart data from real records
   const revenueData = useMemo(() => {
@@ -169,6 +217,101 @@ export default function OverviewView() {
   const userName = (state.session?.name || 'Admin').split(' ')[0];
   const greeting = new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening';
 
+  if (isCaller) {
+    const myRecordingsCount = calls.filter((c: any) => Boolean(c.recordingUrl)).length;
+    return (
+      <div className="space-y-5" data-testid="caller-dashboard">
+        <PageHeader
+          title={`Good ${greeting}, ${userName}`}
+          subtitle="Your assigned leads, follow-ups due, calls, recordings and connected talk-time."
+          actions={
+            <>
+              <Link href="/app/leads">
+                <Button variant="secondary">My Leads ({totalLeads})</Button>
+              </Link>
+              <Link href="/app/telecalling">
+                <Button>
+                  <PhoneCall className="w-4 h-4" />
+                  Dialer
+                </Button>
+              </Link>
+            </>
+          }
+        />
+
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 stagger">
+          <Stat
+            testid="caller-stat-assigned"
+            label="Assigned Leads"
+            value={totalLeads.toString()}
+            hint="exclusively assigned to you"
+            icon={Target}
+          />
+          <Stat
+            testid="caller-stat-contacted"
+            label="Leads Contacted"
+            value={contactedLeadsCount.toString()}
+            hint={`${wonLeads} converted`}
+            icon={CheckCircle2}
+          />
+          <Stat
+            testid="caller-stat-pending"
+            label="Pending Leads"
+            value={pendingLeadsCount.toString()}
+            hint="awaiting first/next dial"
+            icon={FileClock}
+          />
+          <Stat
+            testid="caller-stat-followups"
+            label="Follow-ups Due"
+            value={followUpsDueCount.toString()}
+            hint="due today or overdue"
+            icon={CalendarClock}
+          />
+        </div>
+
+        <Card variant="clean" data-testid="caller-call-analytics">
+          <CardHead
+            title="My Calls, Recordings & Talk-Time (IST)"
+            sub={`${callsToday} calls today · ${myRecordingsCount} recording(s) available`}
+          />
+          <div className="px-5 pb-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Calls</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.totalAttempts}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Connected</p>
+              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{callMetrics.connectedCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed</p>
+              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{callMetrics.missedCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Busy</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.busyCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Failed</p>
+              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.failedCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Talk-Time</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">
+                {formatTalkDuration(callMetrics.totalTalkSeconds)}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Recordings</p>
+              <p className="text-base font-bold tabular-nums text-brand mt-0.5">{myRecordingsCount}</p>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -201,7 +344,7 @@ export default function OverviewView() {
           testid="stat-total-leads"
           label="Total Leads"
           value={totalLeads.toLocaleString('en-IN')}
-          hint="active pipeline"
+          hint={`${assignedLeadsCount} assigned · ${unassignedLeadsCount} unassigned`}
           icon={Target}
         />
         <Stat
@@ -253,6 +396,36 @@ export default function OverviewView() {
           icon={CalendarClock}
           hint="next 7 days"
         />
+      </div>
+
+      {/* Category-Wise Lead Counts & Caller-Wise Lead Allocations (Admin/Developer) */}
+      <div className="grid lg:grid-cols-2 gap-4">
+        <Card variant="clean" data-testid="admin-category-counts">
+          <CardHead title="Category-Wise Lead Counts" sub={`${categoryBreakdown.length} categories across ${totalLeads} leads`} />
+          <div className="px-5 pb-5 max-h-56 overflow-auto divide-y divide-[#E1E5ED] text-xs">
+            {categoryBreakdown.slice(0, 12).map(([cat, c]) => (
+              <div key={cat} className="py-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-[#1C2433] truncate">{cat}</span>
+                <span className="tabular-nums text-[#778196] shrink-0">
+                  {c.total} total · <span className="text-[#26A879]">{c.assigned} assigned</span> ·{' '}
+                  <span className="text-[#E7A23A]">{c.unassigned} unassigned</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card variant="clean" data-testid="admin-caller-allocations">
+          <CardHead title="Caller-Wise Lead Allocations" sub="Assigned vs unassigned distribution" />
+          <div className="px-5 pb-5 divide-y divide-[#E1E5ED] text-xs">
+            {callerLeadAllocations.map(([ownerName, count]) => (
+              <div key={ownerName} className="py-2 flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#1C2433]">{ownerName}</span>
+                <Badge tone={ownerName === 'Unassigned' ? 'warning' : 'success'}>{count} leads</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
       </div>
 
       {/* Consolidated Organisation & Caller-Wise Call Analytics */}
@@ -459,7 +632,102 @@ export default function OverviewView() {
               {funnel.map(([k, v]: any, i: number) => {
                 const max = Math.max(1, totalLeads);
                 const pct = Math.round((v / max) * 100);
-                return (
+                if (isCaller) {
+    const myRecordingsCount = calls.filter((c: any) => Boolean(c.recordingUrl)).length;
+    return (
+      <div className="space-y-5" data-testid="caller-dashboard">
+        <PageHeader
+          title={`Good ${greeting}, ${userName}`}
+          subtitle="Your assigned leads, follow-ups due, calls, recordings and connected talk-time."
+          actions={
+            <>
+              <Link href="/app/leads">
+                <Button variant="secondary">My Leads ({totalLeads})</Button>
+              </Link>
+              <Link href="/app/telecalling">
+                <Button>
+                  <PhoneCall className="w-4 h-4" />
+                  Dialer
+                </Button>
+              </Link>
+            </>
+          }
+        />
+
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 stagger">
+          <Stat
+            testid="caller-stat-assigned"
+            label="Assigned Leads"
+            value={totalLeads.toString()}
+            hint="exclusively assigned to you"
+            icon={Target}
+          />
+          <Stat
+            testid="caller-stat-contacted"
+            label="Leads Contacted"
+            value={contactedLeadsCount.toString()}
+            hint={`${wonLeads} converted`}
+            icon={CheckCircle2}
+          />
+          <Stat
+            testid="caller-stat-pending"
+            label="Pending Leads"
+            value={pendingLeadsCount.toString()}
+            hint="awaiting first/next dial"
+            icon={FileClock}
+          />
+          <Stat
+            testid="caller-stat-followups"
+            label="Follow-ups Due"
+            value={followUpsDueCount.toString()}
+            hint="due today or overdue"
+            icon={CalendarClock}
+          />
+        </div>
+
+        <Card variant="clean" data-testid="caller-call-analytics">
+          <CardHead
+            title="My Calls, Recordings & Talk-Time (IST)"
+            sub={`${callsToday} calls today · ${myRecordingsCount} recording(s) available`}
+          />
+          <div className="px-5 pb-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Calls</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.totalAttempts}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Connected</p>
+              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{callMetrics.connectedCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed</p>
+              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{callMetrics.missedCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Busy</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.busyCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Failed</p>
+              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.failedCalls}</p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Talk-Time</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">
+                {formatTalkDuration(callMetrics.totalTalkSeconds)}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Recordings</p>
+              <p className="text-base font-bold tabular-nums text-brand mt-0.5">{myRecordingsCount}</p>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
                   <div key={k}>
                     <div className="flex justify-between text-xs sm:text-sm mb-1.5">
                       <span className="text-[#778196] font-medium">{k}</span>

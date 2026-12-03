@@ -25,9 +25,8 @@ interface PageProps {
   };
 }
 
-// Pages only Admins can access
+// Pages only Admins/Developers can access
 const ADMIN_ONLY_PAGES = [
-  'overview',
   'customers',
   'marketing',
   'employees',

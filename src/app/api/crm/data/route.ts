@@ -47,9 +47,9 @@ export async function GET() {
   const isCaller = user.role === 'Caller';
   const callerName = user.name;
 
-  // Data scoping per Rulebook Section 3
+  // Strict caller scoping: Callers see ONLY leads explicitly assigned to them (never unassigned or others' leads)
   const scopedLeads = isCaller
-    ? (all.leads || []).filter((l: any) => l.owner === callerName || !l.owner)
+    ? (all.leads || []).filter((l: any) => l.owner === callerName)
     : all.leads || [];
 
   const scopedCalls = (isCaller
