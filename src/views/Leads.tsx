@@ -192,7 +192,22 @@ export function LeadsView() {
   } | null>(null);
 
   const isCaller = state.session?.role === 'Caller';
+  const isAdminOrDev = state.session?.role === 'Admin' || state.session?.role === 'Developer';
   const currentUser = state.session?.name;
+
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [assignTargetOwner, setAssignTargetOwner] = useState('Caller 1');
+  const [assignConfirmOpen, setAssignConfirmOpen] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+
+  const callerOptions = useMemo<string[]>(() => {
+    const empNames: string[] = (state.employees || [])
+      .map((e: any) => String(e?.name || '').trim())
+      .filter(Boolean);
+    return Array.from(
+      new Set<string>(empNames.length ? empNames : ['Caller 1', 'Caller 2', 'Caller 3', 'Workspace Admin'])
+    );
+  }, [state.employees]);
 
   // Caller rule: view only own assigned leads (plus unassigned if any)
   const allLeads = state.leads || [];
@@ -393,9 +408,54 @@ export function LeadsView() {
                 {
                   key: 'owner',
                   label: 'owners',
-                  options: [...new Set(leads.map((l: any) => l.owner).filter(Boolean))],
+                  options: Array.from(
+                    new Set([
+                      'Unassigned',
+                      ...callerOptions,
+                      ...leads.map((l: any) => l.owner).filter(Boolean),
+                    ])
+                  ),
                 },
               ]}
+              selectable={isAdminOrDev}
+              selectedIds={selectedLeadIds}
+              onSelectionChange={setSelectedLeadIds}
+              selectionBar={
+                isAdminOrDev ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Bulk assign caller"
+                      data-testid="bulk-assign-owner-select"
+                      className="h-8 rounded-lg neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                      value={assignTargetOwner}
+                      onChange={(e) => setAssignTargetOwner(e.target.value)}
+                    >
+                      {callerOptions.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                      <option value="">Unassign (Clear owner)</option>
+                    </select>
+                    <Button
+                      size="sm"
+                      onClick={() => setAssignConfirmOpen(true)}
+                      data-testid="bulk-assign-open-btn"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      Bulk Assign
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setSelectedLeadIds([])}
+                      data-testid="bulk-assign-clear-btn"
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                ) : null
+              }
             />
           </div>
 
@@ -862,6 +922,82 @@ export function LeadsView() {
             >
               <Upload className="w-4 h-4" />
               Import {bulkPreview.readyCount > 0 ? `${bulkPreview.readyCount} Valid ` : ''}Leads
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Bulk Lead Assignment Confirmation Modal */}
+      <Modal
+        open={assignConfirmOpen}
+        onClose={() => {
+          if (!assigning) setAssignConfirmOpen(false);
+        }}
+        title="Confirm bulk lead assignment"
+        description={
+          assignTargetOwner
+            ? `Assign ${selectedLeadIds.length} selected lead(s) to ${assignTargetOwner}?`
+            : `Unassign ${selectedLeadIds.length} selected lead(s) and clear their current owner?`
+        }
+        testid="bulk-assign-confirm-modal"
+      >
+        <div className="space-y-4">
+          <div className="p-3 rounded-xl neu-surface text-xs text-[#778196] space-y-1">
+            <p className="font-semibold text-[#1C2433]">
+              Selected leads: {selectedLeadIds.length}
+            </p>
+            <p>
+              Target assignee: <span className="font-semibold text-[#1C2433]">{assignTargetOwner || 'Unassigned'}</span>
+            </p>
+            <p>
+              Existing lead notes, call history, and activity logs will be preserved, and this assignment change will be recorded in the audit history.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              disabled={assigning}
+              onClick={() => setAssignConfirmOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              loading={assigning}
+              disabled={assigning || selectedLeadIds.length === 0}
+              data-testid="bulk-assign-confirm-btn"
+              onClick={async () => {
+                if (assigning) return;
+                setAssigning(true);
+                try {
+                  const res = await fetch('/api/crm/leads/assign', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      leadIds: selectedLeadIds,
+                      owner: assignTargetOwner,
+                    }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    throw new Error(data?.error || `Assignment failed (${res.status})`);
+                  }
+                  await store.refresh();
+                  setSelectedLeadIds([]);
+                  setAssignConfirmOpen(false);
+                  toast.success(
+                    assignTargetOwner
+                      ? `Assigned ${data.updatedCount} lead(s) to ${assignTargetOwner}`
+                      : `Unassigned ${data.updatedCount} lead(s)`
+                  );
+                } catch (err: any) {
+                  toast.error(err?.message || 'Bulk assignment failed');
+                } finally {
+                  setAssigning(false);
+                }
+              }}
+            >
+              <UserCheck className="w-4 h-4" />
+              Confirm Assignment
             </Button>
           </div>
         </div>

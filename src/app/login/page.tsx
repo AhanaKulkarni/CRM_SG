@@ -20,11 +20,11 @@ export default function LoginPage() {
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    if (!store.loading && store.state.session) {
+    if (!busy && !store.loading && store.state.session) {
       const role = store.state.session.role;
       window.location.replace(role === 'Developer' ? '/admin' : role === 'Caller' ? '/app/leads' : '/app/overview');
     }
-  }, [store.loading, store.state.session]);
+  }, [busy, store.loading, store.state.session]);
 
   const submit = async (e?: React.FormEvent, customEmail?: string, customPw?: string, targetRoute = '/app/overview') => {
     if (e) e.preventDefault();

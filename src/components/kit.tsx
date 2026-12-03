@@ -511,6 +511,10 @@ export function CrudTable({
   canAdd = true,
   entity = 'Record',
   testid = 'crud',
+  selectable = false,
+  selectedIds = [],
+  onSelectionChange,
+  selectionBar,
 }: any) {
   const store = useStore();
   const rows = rowsProp || store.state[collection] || [];
@@ -523,7 +527,12 @@ export function CrudTable({
   const filtered = useMemo(() => {
     return rows.filter((r: any) => {
       const matchQ = !q || searchKeys.some((k: string) => String(r[k] ?? '').toLowerCase().includes(q.toLowerCase()));
-      const matchF = filters.every((fl: any) => !f[fl.key] || r[fl.key] === f[fl.key]);
+      const matchF = filters.every((fl: any) => {
+        const val = f[fl.key];
+        if (!val) return true;
+        if (val === 'Unassigned') return !r[fl.key];
+        return r[fl.key] === val;
+      });
       return matchQ && matchF;
     });
   }, [rows, q, f, searchKeys, filters]);
@@ -531,6 +540,37 @@ export function CrudTable({
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const p = Math.min(page, pages - 1);
   const view = filtered.slice(p * pageSize, p * pageSize + pageSize);
+
+  const selectedSet = useMemo(() => new Set<string>(selectedIds || []), [selectedIds]);
+  const allVisibleSelected = selectable && view.length > 0 && view.every((r: any) => selectedSet.has(r.id));
+  const allFilteredSelected = selectable && filtered.length > 0 && filtered.every((r: any) => selectedSet.has(r.id));
+
+  const toggleSelectRow = (id: string) => {
+    if (!onSelectionChange) return;
+    if (selectedSet.has(id)) {
+      onSelectionChange(selectedIds.filter((x: string) => x !== id));
+    } else {
+      onSelectionChange([...selectedIds, id]);
+    }
+  };
+
+  const toggleSelectVisible = () => {
+    if (!onSelectionChange) return;
+    const visibleIds = view.map((r: any) => r.id);
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleIds);
+      onSelectionChange(selectedIds.filter((id: string) => !visibleSet.has(id)));
+    } else {
+      const next = new Set(selectedIds);
+      visibleIds.forEach((id: string) => next.add(id));
+      onSelectionChange(Array.from(next));
+    }
+  };
+
+  const selectAllFiltered = () => {
+    if (!onSelectionChange) return;
+    onSelectionChange(filtered.map((r: any) => r.id));
+  };
 
   const save = (vals: any) => {
     if (edit?.id) {
@@ -587,6 +627,30 @@ export function CrudTable({
         </div>
       </div>
 
+      {selectable && selectedIds.length > 0 && (
+        <div
+          className="px-4 sm:px-5 py-2.5 bg-brand/5 border-b border-[#E1E5ED] flex flex-wrap items-center justify-between gap-2"
+          data-testid={`${testid}-selection-bar`}
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#1C2433]">
+            <span className="font-semibold" data-testid={`${testid}-selected-count`}>
+              {selectedIds.length} selected
+            </span>
+            {allVisibleSelected && !allFilteredSelected && filtered.length > view.length && (
+              <button
+                type="button"
+                onClick={selectAllFiltered}
+                className="text-brand font-semibold hover:underline"
+                data-testid={`${testid}-select-all-filtered`}
+              >
+                Select all {filtered.length} filtered {entity.toLowerCase()}s
+              </button>
+            )}
+          </div>
+          {selectionBar}
+        </div>
+      )}
+
       {view.length === 0 ? (
         <Empty
           title={`No ${entity.toLowerCase()} records yet`}
@@ -621,6 +685,18 @@ export function CrudTable({
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wider text-[#778196] bg-[#F0F2F7]/70 border-b border-[#E1E5ED]">
+                  {selectable && (
+                    <th className="w-10 px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select all visible ${entity.toLowerCase()}s`}
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectVisible}
+                        data-testid={`${testid}-select-all`}
+                        className="w-4 h-4 rounded accent-[#6965ED] cursor-pointer"
+                      />
+                    </th>
+                  )}
                   {columns.map((c: any) => (
                     <th key={c.key} className="px-4 py-3 font-semibold whitespace-nowrap">
                       {c.label}
@@ -637,9 +713,22 @@ export function CrudTable({
                     onClick={() => onRowClick?.(r)}
                     className={cn(
                       'border-t border-[#E1E5ED]/70 hover:bg-[#EEF1F6]/60 transition-colors duration-150',
+                      selectable && selectedSet.has(r.id) && 'bg-brand/5',
                       onRowClick && 'cursor-pointer'
                     )}
                   >
+                    {selectable && (
+                      <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.name || entity}`}
+                          checked={selectedSet.has(r.id)}
+                          onChange={() => toggleSelectRow(r.id)}
+                          data-testid={`${testid}-select-${r.id}`}
+                          className="w-4 h-4 rounded accent-[#6965ED] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {columns.map((c: any) => (
                       <td key={c.key} className="px-4 py-3.5 whitespace-nowrap text-[#1C2433]">
                         {c.render ? c.render(r) : r[c.key]}
