@@ -410,9 +410,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         toast.error('Plivo permission denied', { description: msg });
       });
 
-      client.on('onCallRemoteRinging', () => {
+      client.on('onCallRemoteRinging', (callInfo: any) => {
         if (!mounted) return;
-        setActiveCall((c) => (c ? { ...c, status: 'Ringing' } : c));
+        setActiveCall((c) =>
+          c
+            ? {
+                ...c,
+                status: 'Ringing',
+                callUuid: callInfo?.callUUID || c.callUuid,
+              }
+            : c
+        );
       });
 
       client.on('onCallAnswered', (callInfo: any) => {
@@ -428,15 +436,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         );
       });
 
-      client.on('onCallTerminated', () => {
+      client.on('onCallTerminated', (callInfo: any) => {
         if (!mounted) return;
         const finished = activeCallRef.current;
         setActiveCall(null);
         if (finished) {
+          setTechResult('Answered/Connected');
           setWrapCall({
             ...finished,
+            callUuid: callInfo?.callUUID || finished.callUuid,
             endTime: new Date().toISOString(),
           });
+          setTimeout(() => {
+            fetch('/api/plivo/recordings/sync', { method: 'POST' })
+              .then(() => store.refresh())
+              .catch(() => {});
+          }, 4500);
         }
         if (pendingRefreshAfterCall) {
           pendingRefreshAfterCall = false;
@@ -496,10 +511,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
         toast.error('Call failed', { description: fullDetail });
         if (failed) {
-          setTechResult('Failed');
+          const lower = rawReason.toLowerCase();
+          const mappedTech = lower.includes('busy')
+            ? 'Busy'
+            : lower.includes('reject')
+            ? 'Rejected'
+            : lower.includes('no answer') || lower.includes('cancel')
+            ? 'No Answer'
+            : lower.includes('unavailable')
+            ? 'Unavailable'
+            : 'Failed';
+          setTechResult(mappedTech);
           setSalesDisp('No Answer');
           setWrapCall({
             ...failed,
+            callUuid: callInfo?.callUUID || failed.callUuid,
             endTime: new Date().toISOString(),
           });
         }
@@ -792,7 +818,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setDialerOpen(true);
       setDialerMinimized(false);
 
-      plivoClientRef.current.call(e164Phone, {
+      const initiated = plivoClientRef.current.call(e164Phone, {
         'X-PH-Agent': sessionUser?.name || 'Agent',
         'X-PH-EmployeeId': sessionUser?.id || '',
         'X-PH-CallerId': callerId,
@@ -800,6 +826,24 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         'X-PH-CustomerId': target.customerId || '',
         'X-PH-Record': recordConsent ? 'true' : 'false',
       });
+
+      if (initiated === false) {
+        try {
+          plivoClientRef.current.hangup?.();
+        } catch {
+          // ignore
+        }
+        setActiveCall(null);
+        toast.error('Could not initiate Plivo call', {
+          description: 'Previous call session was still clearing. Please click Call again.',
+        });
+        return;
+      }
+
+      const liveUuid = plivoClientRef.current.getCallUUID?.();
+      if (liveUuid) {
+        setActiveCall((c) => (c ? { ...c, callUuid: liveUuid } : c));
+      }
 
       toast(`Calling ${session.contactName} via Plivo…`, {
         description: `Caller ID: ${callerId}${recordConsent ? ' · Recording consent active' : ''}`,
@@ -898,8 +942,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const todayIso = new Date().toISOString().slice(0, 10);
     const normalizedDisp = salesDisp === 'Callback' ? 'Call Back Required' : salesDisp;
 
-    // Check if Plivo webhook already created the call record by providerCallId
-    const existing = (state.calls || []).find((c: any) => c.providerCallId === wrapCall.callUuid);
+    // Check if Plivo webhook already created the call record by providerCallId or bLegCallUuid
+    const existing = (state.calls || []).find(
+      (c: any) => c.providerCallId === wrapCall.callUuid || (c.bLegCallUuid && c.bLegCallUuid === wrapCall.callUuid)
+    );
     if (existing) {
       await store.update('calls', existing.id, {
         technicalResult: techResult,
@@ -973,6 +1019,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
 
     await store.log(wrapCall.employeeName, 'completed call with', `${wrapCall.contactName} (${salesDisp})`, 'call');
+    await store.refresh();
     toast.success('Call disposition saved');
     setWrapCall(null);
     setNotes('');

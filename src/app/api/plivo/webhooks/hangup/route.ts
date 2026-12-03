@@ -18,6 +18,7 @@ export async function POST(req: Request) {
 
   const call = upsertPlivoCallRecord({
     callUuid,
+    bLegCallUuid: params.DialBLegUUID || '',
     from: params.From,
     to: params.To,
     technicalResult,

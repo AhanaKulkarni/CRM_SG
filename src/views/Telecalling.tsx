@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import {
   BarChart,
   Bar,
@@ -27,6 +28,7 @@ import {
   Volume2,
   ShieldCheck,
   FileDown,
+  RefreshCw,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { useCall, fmtCallDuration } from '@/components/CallContext';
@@ -407,11 +409,36 @@ function Dialer({ selectedLeadId, onSelectLead }: { selectedLeadId?: string; onS
 }
 
 export function TelecallingView() {
-  const { state } = useStore();
+  const store = useStore();
+  const { state } = store;
   const call = useCall();
   const [tab, setTab] = useState('Call Logs');
   const [fuFilter, setFuFilter] = useState<'All' | 'Overdue' | 'Today' | 'Upcoming'>('All');
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
+  const [syncingRecs, setSyncingRecs] = useState(false);
+
+  const syncRecordings = async () => {
+    if (syncingRecs) return;
+    setSyncingRecs(true);
+    try {
+      const res = await fetch('/api/plivo/recordings/sync', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      await store.refresh();
+      if (res.ok) {
+        toast.success(
+          data.synced > 0
+            ? `Synced ${data.synced} new Plivo recording(s)`
+            : 'Recordings checked — all available recordings are up to date'
+        );
+      } else {
+        toast.error(data?.error || 'Failed to sync recordings');
+      }
+    } catch {
+      toast.error('Failed to sync recordings');
+    } finally {
+      setSyncingRecs(false);
+    }
+  };
 
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
@@ -430,6 +457,9 @@ export function TelecallingView() {
   const connectedCalls = calls.filter(
     (c: any) => c.technicalResult === 'Answered/Connected' || (!c.technicalResult && c.disposition !== 'No Answer')
   ).length;
+  const missedCalls = calls.filter((c: any) => ['No Answer', 'Rejected', 'Unavailable'].includes(c.technicalResult)).length;
+  const busyCalls = calls.filter((c: any) => c.technicalResult === 'Busy').length;
+  const failedCalls = calls.filter((c: any) => c.technicalResult === 'Failed').length;
   const connectRate = calls.length > 0 ? `${Math.round((connectedCalls / calls.length) * 100)}%` : '0%';
   const positiveOutcomes = calls.filter((c: any) =>
     ['Converted', 'Interested', 'Call Back Required', 'Callback', 'Follow-up Scheduled'].includes(c.disposition)
@@ -477,9 +507,19 @@ export function TelecallingView() {
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 stagger">
-        <Stat label="Calls Today" value={callsToday.toString()} icon={PhoneCall} />
-        <Stat label="Average Duration" value={dur(avgDurationSec)} icon={Clock} />
-        <Stat label="Connect Rate" value={connectRate} icon={Users} />
+        <Stat
+          label="Total Call Attempts"
+          value={calls.length.toString()}
+          icon={PhoneCall}
+          hint={`${callsToday} today · ${connectedCalls} completed`}
+        />
+        <Stat
+          label="Average Duration"
+          value={dur(avgDurationSec)}
+          icon={Clock}
+          hint={`${missedCalls} missed · ${busyCalls} busy · ${failedCalls} failed`}
+        />
+        <Stat label="Connect Rate" value={connectRate} icon={Users} hint={`${connectedCalls} of ${calls.length} connected`} />
         <Stat
           label="Positive Outcomes"
           value={positiveOutcomes.toString()}
@@ -607,6 +647,14 @@ export function TelecallingView() {
                       <Download className="w-3.5 h-3.5" />
                     </a>
                   </div>
+                ) : c.recordingStatus === 'pending' && c.technicalResult === 'Answered/Connected' ? (
+                  <button
+                    type="button"
+                    onClick={syncRecordings}
+                    className="text-[11px] text-brand bg-brand/10 px-2 py-0.5 rounded-lg hover:bg-brand/15 font-medium"
+                  >
+                    Processing… Sync
+                  </button>
                 ) : (
                   <span className="text-[11px] text-[#778196] bg-[#EEF1F6] px-2 py-0.5 rounded-lg">Unavailable</span>
                 ),
@@ -646,7 +694,13 @@ export function TelecallingView() {
                 </p>
               </div>
             </div>
-            <Badge tone="success">Role-Restricted Access</Badge>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="secondary" loading={syncingRecs} onClick={syncRecordings} data-testid="sync-recordings-btn">
+                <RefreshCw className="w-3.5 h-3.5" />
+                Sync Recordings
+              </Button>
+              <Badge tone="success">Role-Restricted Access</Badge>
+            </div>
           </Card>
 
           <CrudTable

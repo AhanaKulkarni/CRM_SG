@@ -288,6 +288,33 @@ export async function fetchPlivoRecordingStream(recordingUrl: string): Promise<R
   return fetch(recordingUrl, { headers });
 }
 
+export async function fetchPlivoRecordingsForCall(callUuid: string): Promise<{
+  recordingUrl: string;
+  recordingDuration: number;
+  recordingId: string;
+} | null> {
+  const cleanUuid = (callUuid || '').trim();
+  if (!cleanUuid || cleanUuid.startsWith('plivo-')) return null;
+
+  const { authId, authToken } = getPlivoEnv();
+  if (!authId || !authToken) return null;
+
+  try {
+    const client: any = new plivo.Client(authId, authToken);
+    const res: any = await client.recordings.list({ callUuid: cleanUuid, limit: 5 });
+    const list: any[] = Array.isArray(res) ? res : res?.objects || [];
+    const rec = list[0];
+    if (!rec?.recordingUrl) return null;
+    return {
+      recordingUrl: rec.recordingUrl,
+      recordingDuration: Number(rec.recordingDurationMs ? Math.round(rec.recordingDurationMs / 1000) : rec.recordingDuration || 0),
+      recordingId: rec.recordingId || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function configurePlivoApplicationWebhooks(baseUrl: string) {
   const { authId, authToken, applicationId } = getPlivoEnv();
   if (!authId || !authToken || !applicationId) {

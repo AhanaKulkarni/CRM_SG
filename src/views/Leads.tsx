@@ -284,6 +284,20 @@ export function LeadsView() {
     },
     { key: 'priority', label: 'Priority', render: (l: any) => <Badge>{l.priority}</Badge> },
     { key: 'owner', label: 'Assigned to' },
+    {
+      key: 'callCount',
+      label: 'Calls',
+      render: (l: any) => {
+        const lPhone = String(l.phone || '').replace(/\D/g, '').slice(-10);
+        const count = (state.calls || []).filter((c: any) => {
+          if (c.leadId && c.leadId === l.id) return true;
+          const cPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
+          if (lPhone && cPhone && lPhone === cPhone) return true;
+          return c.contact && c.contact === l.name;
+        }).length;
+        return <span className="tabular-nums text-xs font-semibold text-[#1C2433]">{count}</span>;
+      },
+    },
     { key: 'value', label: 'Value', render: (l: any) => <span className="tabular-nums font-medium">{inr(l.value)}</span> },
     { key: 'created', label: 'Created', render: (l: any) => fmtDate(l.created) },
   ];
@@ -1037,7 +1051,21 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
   }
 
   const notes = (state.notes || []).filter((n: any) => n.related === lead.name || n.related === lead.company);
-  const calls = (state.calls || []).filter((c: any) => c.contact === lead.name);
+  const leadPhone10 = String(lead.phone || '').replace(/\D/g, '').slice(-10);
+  const calls = (state.calls || []).filter((c: any) => {
+    if (c.leadId && c.leadId === lead.id) return true;
+    const cPhone10 = String(c.phone || '').replace(/\D/g, '').slice(-10);
+    if (leadPhone10 && cPhone10 && leadPhone10 === cPhone10) return true;
+    return c.contact && c.contact === lead.name;
+  });
+
+  const callStats = {
+    total: calls.length,
+    completed: calls.filter((c: any) => c.technicalResult === 'Answered/Connected').length,
+    missed: calls.filter((c: any) => ['No Answer', 'Rejected', 'Unavailable'].includes(c.technicalResult)).length,
+    busy: calls.filter((c: any) => c.technicalResult === 'Busy').length,
+    failed: calls.filter((c: any) => c.technicalResult === 'Failed').length,
+  };
 
   const timeline = [
     ...calls.map((c: any) => ({
@@ -1246,6 +1274,54 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
         </Card>
 
         <Card className="lg:col-span-2">
+          <CardHead
+            title="Call history & recordings"
+            sub={`Total attempts: ${callStats.total} · Completed: ${callStats.completed} · Missed: ${callStats.missed} · Busy: ${callStats.busy} · Failed: ${callStats.failed}`}
+          />
+          <div className="px-5 pb-5 space-y-3" data-testid="lead-call-history">
+            {calls.length === 0 ? (
+              <p className="text-xs text-[#778196]">No call attempts recorded for this lead yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {calls.map((c: any) => (
+                  <div key={c.id} className="p-3 rounded-xl neu-surface flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-[#1C2433]">{c.agent || 'Caller'}</span>
+                        <Badge>{c.technicalResult || 'Initiated'}</Badge>
+                        {c.disposition && <Badge tone="neutral">{c.disposition}</Badge>}
+                      </div>
+                      <p className="text-[#778196]">
+                        {fmtDate(c.date)}
+                        {c.startTime ? ` · ${new Date(c.startTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+                        {c.callerId ? ` · Plivo: ${c.callerId}` : ''}
+                        {` · Duration: ${Math.floor((c.duration || 0) / 60)}m ${(c.duration || 0) % 60}s`}
+                      </p>
+                    </div>
+                    {c.recordingUrl ? (
+                      <div className="flex items-center gap-1.5">
+                        <audio src={c.recordingUrl} controls className="h-7 w-40" />
+                        <a
+                          href={`${c.recordingUrl}?download=1`}
+                          title="Download private recording"
+                          className="text-[#778196] hover:text-brand p-1 rounded"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[#778196]">
+                        {c.recordingStatus === 'pending' && c.technicalResult === 'Answered/Connected'
+                          ? 'Recording processing…'
+                          : 'No recording'}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <CardHead title="Activity & tracking" sub="Every touchpoint with this lead" />
           <div className="px-5 pb-5">
             <form

@@ -79,10 +79,10 @@ export function mapPlivoStatus(rawStatus = '', hangupCause = ''): string {
   if (s.includes('no_answer') || s.includes('no-answer') || s.includes('timeout')) return 'No Answer';
   if (s.includes('reject') || s.includes('cancel') || s.includes('decline')) return 'Rejected';
   if (s.includes('fail') || s.includes('error') || s.includes('unallocated')) return 'Failed';
-  if (s.includes('ring')) return 'Ringing';
   if (s.includes('answer') || s.includes('complete') || s.includes('normal_clearing') || s.includes('in-progress')) {
     return 'Answered/Connected';
   }
+  if (/\bring(ing)?\b/.test(s)) return 'Ringing';
   return 'Unavailable';
 }
 
@@ -113,6 +113,7 @@ export function resolveCallingUser(opts: {
 
 export function upsertPlivoCallRecord(opts: {
   callUuid: string;
+  bLegCallUuid?: string;
   from?: string;
   to?: string;
   callerId?: string;
@@ -130,7 +131,12 @@ export function upsertPlivoCallRecord(opts: {
   eventNote?: string;
 }) {
   const existingCalls = crmDb.get('callLogs') || [];
-  const existing = existingCalls.find((c: any) => c.providerCallId === opts.callUuid);
+  const existing = existingCalls.find(
+    (c: any) =>
+      c.providerCallId === opts.callUuid ||
+      (opts.bLegCallUuid && c.providerCallId === opts.bLegCallUuid) ||
+      (c.bLegCallUuid && (c.bLegCallUuid === opts.callUuid || (opts.bLegCallUuid && c.bLegCallUuid === opts.bLegCallUuid)))
+  );
   const nowIso = new Date().toISOString();
   const todayIso = nowIso.slice(0, 10);
   const { phoneNumber } = getPlivoEnv();
@@ -177,6 +183,11 @@ export function upsertPlivoCallRecord(opts: {
       : existing.recordingUrl;
 
     return crmDb.update('callLogs', existing.id, {
+      bLegCallUuid: opts.bLegCallUuid || existing.bLegCallUuid || '',
+      leadId: existing.leadId || matchedLead?.id || opts.leadIdHint || '',
+      customerId: existing.customerId || matchedCustomer?.id || opts.customerIdHint || '',
+      employeeId: existing.employeeId || employeeId,
+      callerId: existing.callerId || opts.callerId || publicCallerId,
       technicalResult: opts.technicalResult || existing.technicalResult,
       duration: opts.duration !== undefined && opts.duration > 0 ? opts.duration : existing.duration,
       startTime: opts.startTime || existing.startTime,
@@ -191,6 +202,7 @@ export function upsertPlivoCallRecord(opts: {
 
   const created = crmDb.insert('callLogs', {
     providerCallId: opts.callUuid,
+    bLegCallUuid: opts.bLegCallUuid || '',
     provider: 'plivo',
     employeeId,
     leadId: matchedLead?.id || opts.leadIdHint || '',

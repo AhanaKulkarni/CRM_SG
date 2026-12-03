@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { crmDb } from '@/db';
-import { fetchPlivoRecordingStream } from '@/lib/plivo';
+import { fetchPlivoRecordingsForCall, fetchPlivoRecordingStream } from '@/lib/plivo';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   req: Request,
@@ -28,7 +30,21 @@ export async function GET(
     return NextResponse.json({ error: 'Forbidden: recording access restricted' }, { status: 403 });
   }
 
-  const rawUrl = call.providerRecordingUrl;
+  let rawUrl = call.providerRecordingUrl;
+  if (!rawUrl) {
+    const synced =
+      (await fetchPlivoRecordingsForCall(call.providerCallId)) ||
+      (call.bLegCallUuid ? await fetchPlivoRecordingsForCall(call.bLegCallUuid) : null);
+    if (synced?.recordingUrl) {
+      rawUrl = synced.recordingUrl;
+      crmDb.update('callLogs', call.id, {
+        providerRecordingUrl: synced.recordingUrl,
+        recordingUrl: `/api/plivo/recordings/${call.id}`,
+        recordingDuration: synced.recordingDuration || call.recordingDuration || 0,
+        recordingStatus: 'available',
+      });
+    }
+  }
   if (!rawUrl) {
     return NextResponse.json({ error: 'Recording not available yet' }, { status: 404 });
   }
