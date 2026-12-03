@@ -530,6 +530,7 @@ export function CrudTable({
       const matchF = filters.every((fl: any) => {
         const val = f[fl.key];
         if (!val) return true;
+        if (typeof fl.match === 'function') return fl.match(r, val);
         if (val === 'Unassigned') return !r[fl.key];
         return r[fl.key] === val;
       });

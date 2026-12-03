@@ -30,6 +30,7 @@ import {
   mapRowWithMapping,
   validateLeadCandidate,
   buildFailedReportCsv,
+  getLeadCategory,
   type ColumnMapping,
 } from '@/lib/leadImport';
 import {
@@ -229,30 +230,48 @@ export function LeadsView() {
   const allLeads = state.leads || [];
 
   const categoryOptions = useMemo(() => {
-    const counts: Record<string, { total: number; unassigned: number }> = {};
+    const counts: Record<string, { total: number; unassigned: number; assigned: number }> = {};
     for (const l of allLeads) {
-      const cat = String(l.company || 'Direct Lead').trim() || 'Direct Lead';
-      if (!counts[cat]) counts[cat] = { total: 0, unassigned: 0 };
+      const cat = getLeadCategory(l);
+      if (!counts[cat]) counts[cat] = { total: 0, unassigned: 0, assigned: 0 };
       counts[cat].total++;
-      if (!l.owner) counts[cat].unassigned++;
+      if (l.owner) counts[cat].assigned++;
+      else counts[cat].unassigned++;
     }
     return Object.entries(counts).sort((a, b) => b[1].total - a[1].total);
   }, [allLeads]);
 
-  const allocEligibleLeads = useMemo(() => {
+  const allocCategoryLeads = useMemo(() => {
     const basePool =
       allocUseSelected && selectedLeadIds.length > 0
         ? allLeads.filter((l: any) => selectedLeadIds.includes(l.id))
         : allLeads;
     return basePool.filter((l: any) => {
-      const cat = String(l.company || 'Direct Lead').trim() || 'Direct Lead';
+      const cat = getLeadCategory(l);
       if (allocCategory !== 'ALL' && cat !== allocCategory) return false;
       if (allocSource !== 'ALL' && (l.source || 'Website') !== allocSource) return false;
       if (allocStage !== 'ALL' && l.status !== allocStage) return false;
-      if (!allocIncludeAssigned && Boolean(l.owner)) return false;
       return true;
     });
-  }, [allLeads, allocUseSelected, selectedLeadIds, allocCategory, allocSource, allocStage, allocIncludeAssigned]);
+  }, [allLeads, allocUseSelected, selectedLeadIds, allocCategory, allocSource, allocStage]);
+
+  const allocEligibleLeads = useMemo(
+    () =>
+      allocIncludeAssigned
+        ? allocCategoryLeads
+        : allocCategoryLeads.filter((l: any) => !l.owner),
+    [allocCategoryLeads, allocIncludeAssigned]
+  );
+
+  const allocAlreadyAssignedCount = useMemo(
+    () => allocCategoryLeads.filter((l: any) => Boolean(l.owner)).length,
+    [allocCategoryLeads]
+  );
+
+  const allocAvailableUnassignedCount = useMemo(
+    () => allocCategoryLeads.filter((l: any) => !l.owner).length,
+    [allocCategoryLeads]
+  );
 
   const allocPlan = useMemo(() => {
     const groups: Array<{ owner: string; leadIds: string[] }> = [];
@@ -520,9 +539,10 @@ export function LeadsView() {
               }
               filters={[
                 {
-                  key: 'company',
+                  key: 'category',
                   label: 'categories',
-                  options: Array.from(new Set(leads.map((l: any) => l.company).filter(Boolean))),
+                  options: Array.from(new Set(leads.map((l: any) => getLeadCategory(l)).filter(Boolean))),
+                  match: (l: any, val: string) => getLeadCategory(l) === val,
                 },
                 { key: 'status', label: 'stages', options: STAGES },
                 { key: 'source', label: 'sources', options: SOURCES },
@@ -1207,9 +1227,14 @@ export function LeadsView() {
                 </label>
               )}
             </div>
-            <Badge tone={allocEligibleLeads.length > 0 ? 'success' : 'warning'} data-testid="alloc-eligible-count">
-              {allocEligibleLeads.length} eligible leads
-            </Badge>
+            <div className="flex flex-wrap gap-1.5" data-testid="alloc-counts-bar">
+              <Badge tone="success">Available (Unassigned): {allocAvailableUnassignedCount}</Badge>
+              <Badge tone="neutral">Already Assigned: {allocAlreadyAssignedCount}</Badge>
+              <Badge tone="info">Selected: {allocPlan.totalAllocated}</Badge>
+              <Badge tone="warning">
+                Remaining: {Math.max(0, allocEligibleLeads.length - allocPlan.totalAllocated)}
+              </Badge>
+            </div>
           </div>
 
           <Segmented
@@ -1220,7 +1245,14 @@ export function LeadsView() {
               { value: 'custom', label: 'Custom Split' },
             ]}
             value={allocMode}
-            onChange={(v: any) => setAllocMode(v)}
+            onChange={(v: any) => {
+              setAllocMode(v);
+              if (v === 'equal') {
+                setAllocQuantity(allocEligibleLeads.length);
+              } else if (v === 'quantity' && allocQuantity > allocEligibleLeads.length) {
+                setAllocQuantity(Math.min(8, allocEligibleLeads.length));
+              }
+            }}
           />
 
           {allocMode === 'quantity' && (

@@ -380,6 +380,7 @@ class LocalDbRepository {
   }
 
   insert(collection: string, item: any) {
+    this.syncFromDisk();
     if (!this.data[collection]) this.data[collection] = [];
     const rec = {
       id: item.id || crypto.randomUUID(),
@@ -393,6 +394,7 @@ class LocalDbRepository {
   }
 
   insertMany(collection: string, items: any[]) {
+    this.syncFromDisk();
     if (!this.data[collection]) this.data[collection] = [];
     const now = new Date().toISOString();
     const created = items.map((item) => ({
@@ -407,6 +409,7 @@ class LocalDbRepository {
   }
 
   update(collection: string, id: string, patch: any) {
+    this.syncFromDisk();
     if (!this.data[collection]) return null;
     const index = this.data[collection].findIndex((x: any) => x.id === id);
     if (index === -1) return null;
@@ -420,6 +423,7 @@ class LocalDbRepository {
   }
 
   delete(collection: string, id: string) {
+    this.syncFromDisk();
     if (!this.data[collection]) return false;
     this.data[collection] = this.data[collection].filter((x: any) => x.id !== id);
     this.persist();
@@ -427,6 +431,7 @@ class LocalDbRepository {
   }
 
   set(collection: string, list: any[]) {
+    this.syncFromDisk();
     this.data[collection] = list;
     this.persist();
   }

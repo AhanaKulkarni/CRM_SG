@@ -331,3 +331,23 @@ export function buildFailedReportCsv(
   );
   return [header, ...lines].join('\r\n');
 }
+
+export function getLeadCategory(lead: any): string {
+  const explicitCat = String(lead?.category || '').trim();
+  if (explicitCat) return explicitCat;
+  const company = String(lead?.company || '').trim();
+  const source = String(lead?.source || '').trim();
+  const id = String(lead?.id || '').trim();
+
+  if (company.toLowerCase() === 'brainneti' || source.toLowerCase().includes('brainneti')) {
+    return 'Brainneti';
+  }
+  if (
+    company.toLowerCase() === 'startappguru' ||
+    source.toLowerCase().includes('startappguru') ||
+    id.startsWith('sg-lead-')
+  ) {
+    return 'StartAppGuru';
+  }
+  return company || 'Direct Lead';
+}

@@ -38,6 +38,7 @@ import {
   formatTalkDuration,
   toIstDateKey,
 } from '@/lib/callAnalytics';
+import { getLeadCategory } from '@/lib/leadImport';
 import {
   Card,
   CardHead,
@@ -135,7 +136,7 @@ export default function OverviewView() {
   const categoryBreakdown = useMemo(() => {
     const map: Record<string, { total: number; assigned: number; unassigned: number }> = {};
     for (const l of leads) {
-      const cat = String(l.company || 'Direct Lead').trim() || 'Direct Lead';
+      const cat = getLeadCategory(l);
       if (!map[cat]) map[cat] = { total: 0, assigned: 0, unassigned: 0 };
       map[cat].total++;
       if (l.owner) map[cat].assigned++;
