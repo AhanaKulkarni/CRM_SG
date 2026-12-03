@@ -33,6 +33,12 @@ import {
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import {
+  computeCallMetrics,
+  computeCallerWiseAnalytics,
+  formatTalkDuration,
+  toIstDateKey,
+} from '@/lib/callAnalytics';
+import {
   Card,
   CardHead,
   PageHeader,
@@ -56,6 +62,7 @@ export const SOURCE_COLORS = ['#6965ED', '#8B83F6', '#26A879', '#E7A23A', '#0EA5
 export default function OverviewView() {
   const { state } = useStore();
   const [range, setRange] = useState('12M');
+  const [selectedCaller, setSelectedCaller] = useState<string>('ALL');
 
   const leads = state.leads || [];
   const customers = state.customers || [];
@@ -82,10 +89,24 @@ export default function OverviewView() {
   const completedTasks = tasks.filter((t: any) => ['Done', 'Completed'].includes(t.status)).length;
   const taskCompRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) + '%' : '0%';
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const next7DaysIso = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const todayIso = toIstDateKey(new Date());
+  const next7DaysIso = toIstDateKey(new Date(Date.now() + 7 * 864e5));
   const upcomingMeetings = events.filter((e: any) => e.date >= todayIso && e.date <= next7DaysIso);
-  const callsToday = calls.filter((c: any) => c.date === todayIso).length;
+
+  const visibleCalls = useMemo(
+    () => (selectedCaller === 'ALL' ? calls : calls.filter((c: any) => c.agent === selectedCaller)),
+    [calls, selectedCaller]
+  );
+  const callMetrics = useMemo(() => computeCallMetrics(visibleCalls), [visibleCalls]);
+  const callerNames = useMemo(
+    () => employees.map((e: any) => e.name).filter(Boolean),
+    [employees]
+  );
+  const callerAnalytics = useMemo(
+    () => computeCallerWiseAnalytics(calls, callerNames),
+    [calls, callerNames]
+  );
+  const callsToday = callMetrics.callsToday;
 
   // Revenue / Pipeline chart data from real records
   const revenueData = useMemo(() => {
@@ -206,10 +227,10 @@ export default function OverviewView() {
         />
         <Stat
           testid="stat-calls-today"
-          label="Calls Today"
+          label="Calls Today (IST)"
           value={callsToday.toString()}
           icon={PhoneCall}
-          hint={`${calls.length} total logged`}
+          hint={`${callMetrics.totalAttempts} total · ${formatTalkDuration(callMetrics.totalTalkSeconds)} talk`}
         />
         <Stat
           testid="stat-active-employees"
@@ -233,6 +254,124 @@ export default function OverviewView() {
           hint="next 7 days"
         />
       </div>
+
+      {/* Consolidated Organisation & Caller-Wise Call Analytics */}
+      <Card variant="clean" data-testid="consolidated-call-analytics">
+        <CardHead
+          title="Call & Talk-Time Analytics (IST)"
+          sub={
+            selectedCaller === 'ALL'
+              ? `Consolidated across all callers · ${callMetrics.uniqueLeadsContacted} unique leads contacted`
+              : `Filtered for ${selectedCaller} · ${callMetrics.uniqueLeadsContacted} unique leads contacted`
+          }
+          right={
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Filter calls by caller"
+                data-testid="overview-caller-filter"
+                value={selectedCaller}
+                onChange={(e) => setSelectedCaller(e.target.value)}
+                className="h-8 rounded-lg neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+              >
+                <option value="ALL">All Callers ({calls.length})</option>
+                {callerAnalytics.map((ca) => (
+                  <option key={ca.callerName} value={ca.callerName}>
+                    {ca.callerName} ({ca.totalAttempts})
+                  </option>
+                ))}
+              </select>
+            </div>
+          }
+        />
+        <div className="px-5 pb-5 space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Calls</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-total-calls">
+                {callMetrics.totalAttempts}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Connected</p>
+              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{callMetrics.connectedCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed</p>
+              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{callMetrics.missedCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Busy</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.busyCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Failed</p>
+              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.failedCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Unique Leads</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.uniqueLeadsContacted}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Talk</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">
+                {formatTalkDuration(callMetrics.totalTalkSeconds)}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Avg Talk</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">
+                {formatTalkDuration(callMetrics.avgTalkSeconds)}
+              </p>
+            </div>
+          </div>
+
+          {callerAnalytics.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-[#E1E5ED]">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#F0F2F7]/80 text-[#778196] uppercase text-[10px] tracking-wider">
+                  <tr>
+                    <th className="px-3 py-2.5">Caller</th>
+                    <th className="px-3 py-2.5">Attempts</th>
+                    <th className="px-3 py-2.5">Connected</th>
+                    <th className="px-3 py-2.5">Missed</th>
+                    <th className="px-3 py-2.5">Busy</th>
+                    <th className="px-3 py-2.5">Failed</th>
+                    <th className="px-3 py-2.5">Talk-Time</th>
+                    <th className="px-3 py-2.5">Avg Talk</th>
+                    <th className="px-3 py-2.5">Longest</th>
+                    <th className="px-3 py-2.5">Today / Wk / Mo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E1E5ED]">
+                  {callerAnalytics.map((ca) => (
+                    <tr
+                      key={ca.callerName}
+                      onClick={() => setSelectedCaller((prev) => (prev === ca.callerName ? 'ALL' : ca.callerName))}
+                      className={cn(
+                        'hover:bg-[#EEF1F6]/70 cursor-pointer transition-colors',
+                        selectedCaller === ca.callerName && 'bg-brand/5'
+                      )}
+                    >
+                      <td className="px-3 py-2.5 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
+                      <td className="px-3 py-2.5 tabular-nums font-medium">{ca.totalAttempts}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#26A879] font-medium">{ca.connectedCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#E7A23A]">{ca.missedCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums">{ca.busyCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#E15B63]">{ca.failedCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums font-medium">{formatTalkDuration(ca.totalTalkSeconds)}</td>
+                      <td className="px-3 py-2.5 tabular-nums">{formatTalkDuration(ca.avgTalkSeconds)}</td>
+                      <td className="px-3 py-2.5 tabular-nums">{formatTalkDuration(ca.longestCallSeconds)}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#778196] whitespace-nowrap">
+                        {ca.callsToday} / {ca.callsThisWeek} / {ca.callsThisMonth}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </Card>
 
       {/* Row 2: Revenue Chart + Conversion Funnel */}
       <div className="grid lg:grid-cols-3 gap-4">

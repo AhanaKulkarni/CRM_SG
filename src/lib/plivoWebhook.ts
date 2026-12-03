@@ -121,9 +121,14 @@ export function upsertPlivoCallRecord(opts: {
   technicalResult?: string;
   duration?: number;
   startTime?: string;
+  answeredTime?: string;
   endTime?: string;
   providerRecordingUrl?: string;
   recordingDuration?: number;
+  recordingId?: string;
+  recordingFormat?: string;
+  recordingTimestamp?: string;
+  recordingStatus?: 'Processing' | 'Available' | 'Failed';
   agentHint?: string;
   employeeIdHint?: string;
   leadIdHint?: string;
@@ -191,11 +196,17 @@ export function upsertPlivoCallRecord(opts: {
       technicalResult: opts.technicalResult || existing.technicalResult,
       duration: opts.duration !== undefined && opts.duration > 0 ? opts.duration : existing.duration,
       startTime: opts.startTime || existing.startTime,
+      answeredTime: opts.answeredTime || existing.answeredTime || '',
       endTime: opts.endTime || existing.endTime,
       providerRecordingUrl: opts.providerRecordingUrl || existing.providerRecordingUrl || '',
       recordingUrl: updatedRecordingProxy || '',
+      recordingId: opts.recordingId || existing.recordingId || '',
+      recordingFormat: opts.recordingFormat || existing.recordingFormat || '',
+      recordingTimestamp: opts.recordingTimestamp || existing.recordingTimestamp || '',
       recordingDuration: opts.recordingDuration || existing.recordingDuration || 0,
-      recordingStatus: opts.providerRecordingUrl ? 'available' : existing.recordingStatus || 'pending',
+      recordingStatus: opts.providerRecordingUrl
+        ? 'Available'
+        : opts.recordingStatus || existing.recordingStatus || 'Processing',
       updatedAt: nowIso,
     });
   }
@@ -217,12 +228,16 @@ export function upsertPlivoCallRecord(opts: {
     disposition: 'Pending Classification',
     duration: opts.duration || 0,
     startTime: opts.startTime || nowIso,
+    answeredTime: opts.answeredTime || '',
     endTime: opts.endTime || '',
     timestamp: nowIso,
     providerRecordingUrl: opts.providerRecordingUrl || '',
     recordingUrl: '',
+    recordingId: opts.recordingId || '',
+    recordingFormat: opts.recordingFormat || '',
+    recordingTimestamp: opts.recordingTimestamp || '',
     recordingDuration: opts.recordingDuration || 0,
-    recordingStatus: opts.providerRecordingUrl ? 'available' : 'pending',
+    recordingStatus: opts.providerRecordingUrl ? 'Available' : opts.recordingStatus || 'Processing',
     date: todayIso,
     followUp: '',
     notes: opts.eventNote || `Plivo Call UUID: ${opts.callUuid}`,

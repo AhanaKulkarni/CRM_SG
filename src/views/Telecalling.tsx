@@ -32,6 +32,12 @@ import {
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { useCall, fmtCallDuration } from '@/components/CallContext';
+import {
+  computeCallMetrics,
+  computeCallerWiseAnalytics,
+  formatTalkDuration,
+  toIstDateKey,
+} from '@/lib/callAnalytics';
 import { FIELDS, TECHNICAL_RESULTS, SALES_DISPOSITIONS } from '@/lib/fields';
 import {
   Card,
@@ -416,15 +422,23 @@ export function TelecallingView() {
   const [fuFilter, setFuFilter] = useState<'All' | 'Overdue' | 'Today' | 'Upcoming'>('All');
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
   const [syncingRecs, setSyncingRecs] = useState(false);
+  const [unmatchedRecs, setUnmatchedRecs] = useState<any[]>([]);
 
   const syncRecordings = async () => {
     if (syncingRecs) return;
     setSyncingRecs(true);
     try {
-      const res = await fetch('/api/plivo/recordings/sync', { method: 'POST' });
+      const res = await fetch('/api/plivo/recordings/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backfill: true }),
+      });
       const data = await res.json().catch(() => ({}));
       await store.refresh();
       if (res.ok) {
+        if (Array.isArray(data.unmatchedRecordings)) {
+          setUnmatchedRecs(data.unmatchedRecordings);
+        }
         toast.success(
           data.synced > 0
             ? `Synced ${data.synced} new Plivo recording(s)`
@@ -443,6 +457,7 @@ export function TelecallingView() {
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
 
+  const istToday = toIstDateKey(new Date());
   const allCalls = state.calls || [];
   const calls = isCaller
     ? allCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUser)
@@ -451,19 +466,22 @@ export function TelecallingView() {
   const rawLeads = state.leads || [];
   const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser || !l.owner) : rawLeads;
 
-  const callsToday = calls.filter((c: any) => c.date === todayIso).length;
-  const avgDurationSec =
-    calls.length > 0 ? Math.round(calls.reduce((a: number, c: any) => a + Number(c.duration || 0), 0) / calls.length) : 0;
-  const connectedCalls = calls.filter(
-    (c: any) => c.technicalResult === 'Answered/Connected' || (!c.technicalResult && c.disposition !== 'No Answer')
-  ).length;
-  const missedCalls = calls.filter((c: any) => ['No Answer', 'Rejected', 'Unavailable'].includes(c.technicalResult)).length;
-  const busyCalls = calls.filter((c: any) => c.technicalResult === 'Busy').length;
-  const failedCalls = calls.filter((c: any) => c.technicalResult === 'Failed').length;
+  const metrics = computeCallMetrics(calls);
+  const callsToday = metrics.callsToday;
+  const avgDurationSec = metrics.avgTalkSeconds;
+  const connectedCalls = metrics.connectedCalls;
+  const missedCalls = metrics.missedCalls;
+  const busyCalls = metrics.busyCalls;
+  const failedCalls = metrics.failedCalls;
   const connectRate = calls.length > 0 ? `${Math.round((connectedCalls / calls.length) * 100)}%` : '0%';
   const positiveOutcomes = calls.filter((c: any) =>
     ['Converted', 'Interested', 'Call Back Required', 'Callback', 'Follow-up Scheduled'].includes(c.disposition)
   ).length;
+
+  const callerAnalytics = computeCallerWiseAnalytics(
+    calls,
+    isCaller ? [currentUser || 'Caller'] : (state.employees || []).map((e: any) => e.name).filter(Boolean)
+  );
 
   const agents = [...new Set(calls.map((c: any) => c.agent).filter(Boolean))].map((a: any) => {
     const cs = calls.filter((c: any) => c.agent === a);
@@ -509,24 +527,74 @@ export function TelecallingView() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 stagger">
         <Stat
           label="Total Call Attempts"
-          value={calls.length.toString()}
+          value={metrics.totalAttempts.toString()}
           icon={PhoneCall}
-          hint={`${callsToday} today · ${connectedCalls} completed`}
+          hint={`${callsToday} today · ${metrics.callsThisWeek} wk · ${metrics.callsThisMonth} mo (IST)`}
         />
         <Stat
-          label="Average Duration"
-          value={dur(avgDurationSec)}
+          label="Connected Talk-Time"
+          value={formatTalkDuration(metrics.totalTalkSeconds)}
           icon={Clock}
-          hint={`${missedCalls} missed · ${busyCalls} busy · ${failedCalls} failed`}
+          hint={`Avg ${formatTalkDuration(avgDurationSec)} · Longest ${formatTalkDuration(metrics.longestCallSeconds)}`}
         />
-        <Stat label="Connect Rate" value={connectRate} icon={Users} hint={`${connectedCalls} of ${calls.length} connected`} />
+        <Stat
+          label="Connect Rate"
+          value={connectRate}
+          icon={Users}
+          hint={`${connectedCalls} conn · ${missedCalls} miss · ${busyCalls} busy · ${failedCalls} fail`}
+        />
         <Stat
           label="Positive Outcomes"
           value={positiveOutcomes.toString()}
           icon={CheckCircle2}
-          hint="interested + converted"
+          hint={`${metrics.uniqueLeadsContacted} unique leads`}
         />
       </div>
+
+      {callerAnalytics.length > 0 && (
+        <Card variant="clean" className="p-4" data-testid="caller-talktime-table">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-[#1C2433]">Caller-Wise Talk-Time & Call Summary (Asia/Kolkata)</h3>
+            <span className="text-[11px] text-[#778196]">Actual connected talk-time only</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-[10px] uppercase tracking-wider text-[#778196] border-b border-[#E1E5ED]">
+                <tr>
+                  <th className="py-2 pr-3">Caller</th>
+                  <th className="py-2 pr-3">Attempts</th>
+                  <th className="py-2 pr-3">Connected</th>
+                  <th className="py-2 pr-3">Missed</th>
+                  <th className="py-2 pr-3">Busy</th>
+                  <th className="py-2 pr-3">Failed</th>
+                  <th className="py-2 pr-3">Total Talk</th>
+                  <th className="py-2 pr-3">Avg Talk</th>
+                  <th className="py-2 pr-3">Longest</th>
+                  <th className="py-2">Today / Wk / Mo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E1E5ED]">
+                {callerAnalytics.map((ca) => (
+                  <tr key={ca.callerName}>
+                    <td className="py-2 pr-3 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
+                    <td className="py-2 pr-3 tabular-nums">{ca.totalAttempts}</td>
+                    <td className="py-2 pr-3 tabular-nums text-[#26A879] font-medium">{ca.connectedCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums text-[#E7A23A]">{ca.missedCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums">{ca.busyCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums text-[#E15B63]">{ca.failedCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums font-medium">{formatTalkDuration(ca.totalTalkSeconds)}</td>
+                    <td className="py-2 pr-3 tabular-nums">{formatTalkDuration(ca.avgTalkSeconds)}</td>
+                    <td className="py-2 pr-3 tabular-nums">{formatTalkDuration(ca.longestCallSeconds)}</td>
+                    <td className="py-2 tabular-nums text-[#778196] whitespace-nowrap">
+                      {ca.callsToday} / {ca.callsThisWeek} / {ca.callsThisMonth}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       <div className="grid lg:grid-cols-3 gap-4">
         <Dialer selectedLeadId={selectedLeadId} onSelectLead={setSelectedLeadId} />
@@ -647,7 +715,8 @@ export function TelecallingView() {
                       <Download className="w-3.5 h-3.5" />
                     </a>
                   </div>
-                ) : c.recordingStatus === 'pending' && c.technicalResult === 'Answered/Connected' ? (
+                ) : (c.recordingStatus === 'pending' || c.recordingStatus === 'Processing') &&
+                  c.technicalResult === 'Answered/Connected' ? (
                   <button
                     type="button"
                     onClick={syncRecordings}
@@ -655,6 +724,8 @@ export function TelecallingView() {
                   >
                     Processing… Sync
                   </button>
+                ) : c.recordingStatus === 'Failed' ? (
+                  <span className="text-[11px] text-[#E15B63] bg-[#E15B63]/10 px-2 py-0.5 rounded-lg">Failed</span>
                 ) : (
                   <span className="text-[11px] text-[#778196] bg-[#EEF1F6] px-2 py-0.5 rounded-lg">Unavailable</span>
                 ),
@@ -697,11 +768,41 @@ export function TelecallingView() {
             <div className="flex items-center gap-2">
               <Button size="sm" variant="secondary" loading={syncingRecs} onClick={syncRecordings} data-testid="sync-recordings-btn">
                 <RefreshCw className="w-3.5 h-3.5" />
-                Sync Recordings
+                Backfill / Sync Recordings
               </Button>
               <Badge tone="success">Role-Restricted Access</Badge>
             </div>
           </Card>
+
+          {unmatchedRecs.length > 0 && (
+            <Card className="p-4 border border-[#E7A23A]/40 bg-[#E7A23A]/5" data-testid="unmatched-recordings-report">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-semibold text-[#8a5d14]">
+                  Unmatched Historical Plivo Recordings ({unmatchedRecs.length})
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setUnmatchedRecs([])}
+                  className="text-[11px] text-[#778196] hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <p className="text-[11px] text-[#778196] mb-2">
+                These Plivo recordings could not be matched to an existing CRM call record by Call UUID (not auto-guessed).
+              </p>
+              <div className="max-h-36 overflow-auto text-[11px] space-y-1">
+                {unmatchedRecs.map((r, i) => (
+                  <div key={r.recordingId || i} className="flex flex-wrap justify-between gap-2 py-1 border-b border-[#E1E5ED]/60">
+                    <span className="font-mono text-[#1C2433]">UUID: {r.callUuid}</span>
+                    <span className="text-[#778196]">
+                      ID: {r.recordingId || '—'} · {r.duration}s · {r.format} · {r.addTime || '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
 
           <CrudTable
             testid="recordings"

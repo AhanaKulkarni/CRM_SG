@@ -15,10 +15,12 @@ export async function POST(req: Request) {
 
   const call = upsertPlivoCallRecord({
     callUuid,
+    bLegCallUuid: params.DialBLegUUID || '',
     from: params.From,
     to: params.To,
     technicalResult: mapped,
     startTime: params.StartTime,
+    answeredTime: mapped === 'Answered/Connected' ? params.AnswerTime || new Date().toISOString() : undefined,
     endTime: params.EndTime,
   });
 

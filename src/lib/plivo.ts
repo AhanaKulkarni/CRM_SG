@@ -292,6 +292,8 @@ export async function fetchPlivoRecordingsForCall(callUuid: string): Promise<{
   recordingUrl: string;
   recordingDuration: number;
   recordingId: string;
+  recordingFormat: string;
+  recordingTimestamp: string;
 } | null> {
   const cleanUuid = (callUuid || '').trim();
   if (!cleanUuid || cleanUuid.startsWith('plivo-')) return null;
@@ -309,10 +311,62 @@ export async function fetchPlivoRecordingsForCall(callUuid: string): Promise<{
       recordingUrl: rec.recordingUrl,
       recordingDuration: Number(rec.recordingDurationMs ? Math.round(rec.recordingDurationMs / 1000) : rec.recordingDuration || 0),
       recordingId: rec.recordingId || '',
+      recordingFormat: rec.recordingFormat || 'mp3',
+      recordingTimestamp: rec.addTime || new Date().toISOString(),
     };
   } catch {
     return null;
   }
+}
+
+export async function listAllPlivoRecordings(maxPages = 10): Promise<
+  Array<{
+    recordingId: string;
+    callUuid: string;
+    recordingUrl: string;
+    recordingDuration: number;
+    recordingFormat: string;
+    addTime: string;
+  }>
+> {
+  const { authId, authToken } = getPlivoEnv();
+  if (!authId || !authToken) return [];
+
+  const client: any = new plivo.Client(authId, authToken);
+  const all: Array<{
+    recordingId: string;
+    callUuid: string;
+    recordingUrl: string;
+    recordingDuration: number;
+    recordingFormat: string;
+    addTime: string;
+  }> = [];
+
+  const limit = 20;
+  for (let page = 0; page < maxPages; page++) {
+    const offset = page * limit;
+    const res: any = await client.recordings.list({ limit, offset });
+    const objects: any[] = Array.isArray(res) ? res : res?.objects || [];
+    if (objects.length === 0) break;
+
+    for (const rec of objects) {
+      if (!rec?.recordingUrl || !rec?.callUuid) continue;
+      all.push({
+        recordingId: rec.recordingId || '',
+        callUuid: rec.callUuid,
+        recordingUrl: rec.recordingUrl,
+        recordingDuration: Number(
+          rec.recordingDurationMs ? Math.round(rec.recordingDurationMs / 1000) : rec.recordingDuration || 0
+        ),
+        recordingFormat: rec.recordingFormat || 'mp3',
+        addTime: rec.addTime || '',
+      });
+    }
+
+    if (objects.length < limit) break;
+  }
+
+  return all;
 }
 
 export async function configurePlivoApplicationWebhooks(baseUrl: string) {

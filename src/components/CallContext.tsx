@@ -44,6 +44,7 @@ export interface ActiveCallSession {
   employeeName: string;
   callerId: string;
   startTime: string;
+  answeredTime?: string;
   endTime: string;
   durationSec: number;
   mute: boolean;
@@ -192,7 +193,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      setRecordConsent(localStorage.getItem('aetherx_plivo_recording') === 'true');
+      setRecordConsent(localStorage.getItem('aetherx_plivo_recording') !== 'false');
       refreshAudioDevices();
     }
   }, []);
@@ -425,11 +426,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       client.on('onCallAnswered', (callInfo: any) => {
         if (!mounted) return;
+        const nowIso = new Date().toISOString();
         setActiveCall((c) =>
           c
             ? {
                 ...c,
                 status: 'Connected',
+                answeredTime: c.answeredTime || nowIso,
+                durationSec: 0,
                 callUuid: callInfo?.callUUID || c.callUuid,
               }
             : c
@@ -711,14 +715,14 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     };
   }, [sessionUser?.id]);
 
-  // Live call timer
+  // Live call timer — counts connected talk-time (only while Connected or On Hold)
   useEffect(() => {
-    if (!activeCall || activeCall.status === 'Idle') return undefined;
+    if (!activeCall || !['Connected', 'On Hold'].includes(activeCall.status)) return undefined;
     const t = setInterval(() => {
       setActiveCall((c) => (c ? { ...c, durationSec: c.durationSec + 1 } : c));
     }, 1000);
     return () => clearInterval(t);
-  }, [Boolean(activeCall)]);
+  }, [activeCall?.status]);
 
   const openDialer = (target?: Partial<CallTarget>) => {
     if (target?.phone) setManualNumber(target.phone);
@@ -946,11 +950,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     const existing = (state.calls || []).find(
       (c: any) => c.providerCallId === wrapCall.callUuid || (c.bLegCallUuid && c.bLegCallUuid === wrapCall.callUuid)
     );
+    const actualTalkSec =
+      techResult === 'Answered/Connected'
+        ? Math.max(wrapCall.durationSec || 0, existing?.duration || 0)
+        : 0;
+
     if (existing) {
       await store.update('calls', existing.id, {
         technicalResult: techResult,
         disposition: normalizedDisp,
-        duration: Math.max(wrapCall.durationSec, existing.duration || 1),
+        duration: actualTalkSec,
+        answeredTime: wrapCall.answeredTime || existing.answeredTime || '',
         endTime: wrapCall.endTime || new Date().toISOString(),
         followUp: ['Interested', 'Callback', 'Call Back Required', 'Follow-up Scheduled'].includes(salesDisp) ? fuDate : '',
         followUpTime: fuTime,
@@ -971,8 +981,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         direction: wrapCall.direction,
         technicalResult: techResult,
         disposition: normalizedDisp,
-        duration: Math.max(wrapCall.durationSec, 1),
+        duration: actualTalkSec,
         startTime: wrapCall.startTime,
+        answeredTime: wrapCall.answeredTime || '',
         endTime: wrapCall.endTime || new Date().toISOString(),
         date: todayIso,
         followUp: ['Interested', 'Callback', 'Call Back Required', 'Follow-up Scheduled'].includes(salesDisp) ? fuDate : '',

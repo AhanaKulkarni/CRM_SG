@@ -264,9 +264,25 @@ function getInitialDbState() {
 // In-memory / file-backed persistent repository
 class LocalDbRepository {
   private data: any;
+  private lastMtimeMs = 0;
 
   constructor() {
     this.load();
+  }
+
+  private syncFromDisk() {
+    try {
+      if (fs.existsSync(LOCAL_DB_FILE)) {
+        const stat = fs.statSync(LOCAL_DB_FILE);
+        if (stat.mtimeMs > this.lastMtimeMs) {
+          const raw = fs.readFileSync(LOCAL_DB_FILE, 'utf8');
+          this.data = JSON.parse(raw);
+          this.lastMtimeMs = stat.mtimeMs;
+        }
+      }
+    } catch {
+      // keep existing in-memory data if stat/read fails
+    }
   }
 
   private load() {
@@ -342,12 +358,14 @@ class LocalDbRepository {
         fs.mkdirSync(DB_DIR, { recursive: true });
       }
       fs.writeFileSync(LOCAL_DB_FILE, JSON.stringify(this.data, null, 2), 'utf8');
+      this.lastMtimeMs = fs.statSync(LOCAL_DB_FILE).mtimeMs;
     } catch (e) {
       console.error('Failed to write local db', e);
     }
   }
 
   get(collection: string) {
+    this.syncFromDisk();
     return this.data[collection] || [];
   }
 
@@ -414,6 +432,7 @@ class LocalDbRepository {
   }
 
   getAll() {
+    this.syncFromDisk();
     return this.data;
   }
 

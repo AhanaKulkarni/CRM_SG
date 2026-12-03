@@ -200,6 +200,23 @@ export function LeadsView() {
   const [assignConfirmOpen, setAssignConfirmOpen] = useState(false);
   const [assigning, setAssigning] = useState(false);
 
+  // Category / Quantity / Multi-caller Allocation state
+  const [allocOpen, setAllocOpen] = useState(false);
+  const [allocCategory, setAllocCategory] = useState('ALL');
+  const [allocSource, setAllocSource] = useState('ALL');
+  const [allocStage, setAllocStage] = useState('ALL');
+  const [allocIncludeAssigned, setAllocIncludeAssigned] = useState(false);
+  const [allocUseSelected, setAllocUseSelected] = useState(false);
+  const [allocMode, setAllocMode] = useState<'quantity' | 'equal' | 'custom'>('quantity');
+  const [allocSingleCaller, setAllocSingleCaller] = useState('Caller 1');
+  const [allocQuantity, setAllocQuantity] = useState<number>(8);
+  const [allocEqualCallers, setAllocEqualCallers] = useState<string[]>(['Caller 1', 'Caller 2', 'Caller 3']);
+  const [allocCustomCounts, setAllocCustomCounts] = useState<Record<string, number>>({
+    'Caller 1': 0,
+    'Caller 2': 0,
+    'Caller 3': 0,
+  });
+
   const callerOptions = useMemo<string[]>(() => {
     const empNames: string[] = (state.employees || [])
       .map((e: any) => String(e?.name || '').trim())
@@ -209,8 +226,81 @@ export function LeadsView() {
     );
   }, [state.employees]);
 
-  // Caller rule: view only own assigned leads (plus unassigned if any)
   const allLeads = state.leads || [];
+
+  const categoryOptions = useMemo(() => {
+    const counts: Record<string, { total: number; unassigned: number }> = {};
+    for (const l of allLeads) {
+      const cat = String(l.company || 'Direct Lead').trim() || 'Direct Lead';
+      if (!counts[cat]) counts[cat] = { total: 0, unassigned: 0 };
+      counts[cat].total++;
+      if (!l.owner) counts[cat].unassigned++;
+    }
+    return Object.entries(counts).sort((a, b) => b[1].total - a[1].total);
+  }, [allLeads]);
+
+  const allocEligibleLeads = useMemo(() => {
+    const basePool =
+      allocUseSelected && selectedLeadIds.length > 0
+        ? allLeads.filter((l: any) => selectedLeadIds.includes(l.id))
+        : allLeads;
+    return basePool.filter((l: any) => {
+      const cat = String(l.company || 'Direct Lead').trim() || 'Direct Lead';
+      if (allocCategory !== 'ALL' && cat !== allocCategory) return false;
+      if (allocSource !== 'ALL' && (l.source || 'Website') !== allocSource) return false;
+      if (allocStage !== 'ALL' && l.status !== allocStage) return false;
+      if (!allocIncludeAssigned && Boolean(l.owner)) return false;
+      return true;
+    });
+  }, [allLeads, allocUseSelected, selectedLeadIds, allocCategory, allocSource, allocStage, allocIncludeAssigned]);
+
+  const allocPlan = useMemo(() => {
+    const groups: Array<{ owner: string; leadIds: string[] }> = [];
+    if (allocMode === 'quantity') {
+      const count = Math.max(0, Math.min(allocQuantity || 0, allocEligibleLeads.length));
+      if (count > 0) {
+        groups.push({
+          owner: allocSingleCaller,
+          leadIds: allocEligibleLeads.slice(0, count).map((l: any) => l.id),
+        });
+      }
+    } else if (allocMode === 'equal') {
+      const callers = allocEqualCallers.filter(Boolean);
+      const totalToAllocate = Math.max(0, Math.min(allocQuantity || allocEligibleLeads.length, allocEligibleLeads.length));
+      if (callers.length > 0 && totalToAllocate > 0) {
+        const pool = allocEligibleLeads.slice(0, totalToAllocate);
+        const buckets: Record<string, string[]> = {};
+        callers.forEach((c) => (buckets[c] = []));
+        pool.forEach((l: any, idx: number) => {
+          const c = callers[idx % callers.length];
+          buckets[c].push(l.id);
+        });
+        for (const c of callers) {
+          if (buckets[c].length > 0) groups.push({ owner: c, leadIds: buckets[c] });
+        }
+      }
+    } else {
+      let cursor = 0;
+      for (const c of Object.keys(allocCustomCounts)) {
+        const n = Math.max(0, Number(allocCustomCounts[c] || 0));
+        if (n > 0 && cursor < allocEligibleLeads.length) {
+          const slice = allocEligibleLeads.slice(cursor, cursor + n).map((l: any) => l.id);
+          if (slice.length > 0) groups.push({ owner: c, leadIds: slice });
+          cursor += slice.length;
+        }
+      }
+    }
+    const totalAllocated = groups.reduce((s, g) => s + g.leadIds.length, 0);
+    const customRequested =
+      allocMode === 'custom'
+        ? Object.values(allocCustomCounts).reduce((s, v) => s + Math.max(0, Number(v || 0)), 0)
+        : totalAllocated;
+    const allocatedIds = new Set(groups.flatMap((g) => g.leadIds));
+    const reassignCount = allocEligibleLeads.filter((l: any) => allocatedIds.has(l.id) && Boolean(l.owner)).length;
+    return { groups, totalAllocated, customRequested, reassignCount };
+  }, [allocMode, allocQuantity, allocSingleCaller, allocEqualCallers, allocCustomCounts, allocEligibleLeads]);
+
+  // Caller rule: view only own assigned leads (plus unassigned if any)
   const leads = isCaller
     ? allLeads.filter((l: any) => l.owner === currentUser || !l.owner)
     : allLeads;
@@ -354,6 +444,19 @@ export function LeadsView() {
               value={view}
               onChange={setView}
             />
+            {isAdminOrDev && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setAllocUseSelected(selectedLeadIds.length > 0);
+                  setAllocOpen(true);
+                }}
+                data-testid="leads-bulk-allocate-btn"
+              >
+                <UserCheck className="w-4 h-4" />
+                Bulk Allocate
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={() => setBulkOpen(true)}
@@ -416,6 +519,11 @@ export function LeadsView() {
                 ) : null
               }
               filters={[
+                {
+                  key: 'company',
+                  label: 'categories',
+                  options: Array.from(new Set(leads.map((l: any) => l.company).filter(Boolean))),
+                },
                 { key: 'status', label: 'stages', options: STAGES },
                 { key: 'source', label: 'sources', options: SOURCES },
                 { key: 'priority', label: 'priorities', options: PRIORITIES },
@@ -1012,6 +1120,262 @@ export function LeadsView() {
             >
               <UserCheck className="w-4 h-4" />
               Confirm Assignment
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Category-Wise, Quantity & Multi-Caller Distribution Modal */}
+      <Modal
+        open={allocOpen}
+        onClose={() => {
+          if (!assigning) setAllocOpen(false);
+        }}
+        title="Bulk allocate leads by category, quantity & caller"
+        description="Allocate leads by company/category, source tab, or stage using quantity or multi-caller distribution."
+        testid="bulk-allocate-modal"
+      >
+        <div className="space-y-4">
+          <div className="grid sm:grid-cols-3 gap-2.5">
+            <label className="block">
+              <span className="block text-[11px] font-semibold text-[#778196] mb-1">Category / Company</span>
+              <select
+                className={inputCls}
+                value={allocCategory}
+                onChange={(e) => setAllocCategory(e.target.value)}
+                data-testid="alloc-category-select"
+              >
+                <option value="ALL">All Categories ({allLeads.length})</option>
+                {categoryOptions.map(([cat, c]) => (
+                  <option key={cat} value={cat}>
+                    {cat} ({c.total} · {c.unassigned} unass.)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-[11px] font-semibold text-[#778196] mb-1">Source / Tab</span>
+              <select
+                className={inputCls}
+                value={allocSource}
+                onChange={(e) => setAllocSource(e.target.value)}
+                data-testid="alloc-source-select"
+              >
+                <option value="ALL">All Sources</option>
+                {SOURCES.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-[11px] font-semibold text-[#778196] mb-1">Stage</span>
+              <select
+                className={inputCls}
+                value={allocStage}
+                onChange={(e) => setAllocStage(e.target.value)}
+                data-testid="alloc-stage-select"
+              >
+                <option value="ALL">All Stages</option>
+                {STAGES.map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl neu-surface text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 cursor-pointer text-[#1C2433]">
+                <input
+                  type="checkbox"
+                  checked={allocIncludeAssigned}
+                  onChange={(e) => setAllocIncludeAssigned(e.target.checked)}
+                  className="accent-[#6965ED]"
+                  data-testid="alloc-include-assigned"
+                />
+                Include already-assigned leads (Reassign)
+              </label>
+              {selectedLeadIds.length > 0 && (
+                <label className="flex items-center gap-1.5 cursor-pointer text-[#1C2433]">
+                  <input
+                    type="checkbox"
+                    checked={allocUseSelected}
+                    onChange={(e) => setAllocUseSelected(e.target.checked)}
+                    className="accent-[#6965ED]"
+                  />
+                  Only {selectedLeadIds.length} table-selected
+                </label>
+              )}
+            </div>
+            <Badge tone={allocEligibleLeads.length > 0 ? 'success' : 'warning'} data-testid="alloc-eligible-count">
+              {allocEligibleLeads.length} eligible leads
+            </Badge>
+          </div>
+
+          <Segmented
+            testid="alloc-mode"
+            options={[
+              { value: 'quantity', label: 'By Quantity' },
+              { value: 'equal', label: 'Equal Split' },
+              { value: 'custom', label: 'Custom Split' },
+            ]}
+            value={allocMode}
+            onChange={(v: any) => setAllocMode(v)}
+          />
+
+          {allocMode === 'quantity' && (
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-xs font-semibold text-[#778196] mb-1">Assign to Caller</span>
+                <select
+                  className={inputCls}
+                  value={allocSingleCaller}
+                  onChange={(e) => setAllocSingleCaller(e.target.value)}
+                  data-testid="alloc-single-caller"
+                >
+                  {callerOptions.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold text-[#778196] mb-1">Number of leads</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, allocEligibleLeads.length)}
+                  className={inputCls}
+                  value={allocQuantity}
+                  onChange={(e) => setAllocQuantity(Math.max(0, Number(e.target.value) || 0))}
+                  data-testid="alloc-quantity-input"
+                />
+              </label>
+            </div>
+          )}
+
+          {allocMode === 'equal' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-3 text-xs">
+                {callerOptions.filter((c) => c !== 'Workspace Admin').map((c) => (
+                  <label key={c} className="flex items-center gap-1.5 cursor-pointer text-[#1C2433]">
+                    <input
+                      type="checkbox"
+                      checked={allocEqualCallers.includes(c)}
+                      onChange={(e) =>
+                        setAllocEqualCallers((prev) =>
+                          e.target.checked ? [...prev, c] : prev.filter((x) => x !== c)
+                        )
+                      }
+                      className="accent-[#6965ED]"
+                    />
+                    {c}
+                  </label>
+                ))}
+              </div>
+              <label className="block">
+                <span className="block text-xs font-semibold text-[#778196] mb-1">
+                  Total leads to distribute equally (max {allocEligibleLeads.length})
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, allocEligibleLeads.length)}
+                  className={inputCls}
+                  value={allocQuantity}
+                  onChange={(e) => setAllocQuantity(Math.max(0, Number(e.target.value) || 0))}
+                  data-testid="alloc-equal-total-input"
+                />
+              </label>
+            </div>
+          )}
+
+          {allocMode === 'custom' && (
+            <div className="grid grid-cols-3 gap-2.5">
+              {['Caller 1', 'Caller 2', 'Caller 3'].map((c) => (
+                <label key={c} className="block">
+                  <span className="block text-xs font-semibold text-[#778196] mb-1">{c}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    className={inputCls}
+                    value={allocCustomCounts[c] || 0}
+                    onChange={(e) =>
+                      setAllocCustomCounts((prev) => ({
+                        ...prev,
+                        [c]: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    data-testid={`alloc-custom-${c.toLowerCase().replace(/\s+/g, '')}`}
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+
+          <div className="p-3 rounded-xl neu-surface text-xs space-y-1" data-testid="alloc-summary">
+            <p className="font-semibold text-[#1C2433]">
+              Allocation Summary ({allocCategory === 'ALL' ? 'All Categories' : allocCategory} · {allocSource === 'ALL' ? 'All Sources' : allocSource})
+            </p>
+            {allocPlan.groups.length === 0 ? (
+              <p className="text-[#778196]">Adjust quantity or filters to preview allocation.</p>
+            ) : (
+              <p className="text-[#1C2433]">
+                {allocPlan.groups.map((g) => `${g.owner}: ${g.leadIds.length}`).join(' · ')} (Total: {allocPlan.totalAllocated})
+              </p>
+            )}
+            {allocPlan.customRequested > allocEligibleLeads.length && (
+              <p className="text-[#E15B63] font-medium">
+                Requested {allocPlan.customRequested} leads exceeds {allocEligibleLeads.length} eligible leads.
+              </p>
+            )}
+            {allocPlan.reassignCount > 0 && (
+              <p className="text-[#E7A23A] font-medium">
+                Warning: {allocPlan.reassignCount} of these leads are already assigned and will be reassigned.
+              </p>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" disabled={assigning} onClick={() => setAllocOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              loading={assigning}
+              disabled={
+                assigning ||
+                allocPlan.totalAllocated === 0 ||
+                allocPlan.customRequested > allocEligibleLeads.length
+              }
+              data-testid="alloc-confirm-btn"
+              onClick={async () => {
+                if (assigning) return;
+                setAssigning(true);
+                try {
+                  const res = await fetch('/api/crm/leads/assign', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      allocations: allocPlan.groups,
+                      category: allocCategory === 'ALL' ? 'All Categories' : allocCategory,
+                    }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    throw new Error(data?.error || `Allocation failed (${res.status})`);
+                  }
+                  await store.refresh();
+                  setSelectedLeadIds([]);
+                  setAllocOpen(false);
+                  toast.success(`Allocated ${data.updatedCount} lead(s) successfully`);
+                } catch (err: any) {
+                  toast.error(err?.message || 'Bulk allocation failed');
+                } finally {
+                  setAssigning(false);
+                }
+              }}
+            >
+              <UserCheck className="w-4 h-4" />
+              Confirm Allocation ({allocPlan.totalAllocated})
             </Button>
           </div>
         </div>
