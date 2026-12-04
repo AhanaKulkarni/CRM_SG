@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
+    "build": "node -e \"const {execSync}=require('child_process'); if(process.env.VERCEL && process.env.DATABASE_URL){try{execSync('npx prisma migrate status',{stdio:'inherit'})}catch(e){} execSync('npx prisma migrate deploy',{stdio:'inherit'})}\" && prisma generate && next build",
     "postinstall": "prisma generate",
     "start": "next start",
     "lint": "next lint"
