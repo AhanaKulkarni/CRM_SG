@@ -286,47 +286,56 @@ export const prismaRepo = {
     }
 
     const now = new Date().toISOString();
-    const updatedItems = await prisma.$transaction(async (tx) => {
-      const results: any[] = [];
-      for (const lead of existing) {
-        const targetOwner = ownerByLeadId.get(lead.id) || '';
-        const prevOwner = lead.owner || 'Unassigned';
-        const nextOwnerLabel = targetOwner || 'Unassigned';
-        let nextStatus = lead.status;
-        if (targetOwner && lead.status === 'New') nextStatus = 'Assigned';
-        else if (!targetOwner && lead.status === 'Assigned') nextStatus = 'New';
+    const updatedItems = await prisma.$transaction(
+      async (tx) => {
+        const results: any[] = [];
+        const CHUNK = 25;
+        for (let i = 0; i < existing.length; i += CHUNK) {
+          const slice = existing.slice(i, i + CHUNK);
+          const chunkResults = await Promise.all(
+            slice.map((lead) => {
+              const targetOwner = ownerByLeadId.get(lead.id) || '';
+              const prevOwner = lead.owner || 'Unassigned';
+              const nextOwnerLabel = targetOwner || 'Unassigned';
+              let nextStatus = lead.status;
+              if (targetOwner && lead.status === 'New') nextStatus = 'Assigned';
+              else if (!targetOwner && lead.status === 'Assigned') nextStatus = 'New';
 
-        const prevHistory = Array.isArray(lead.assignmentHistory) ? (lead.assignmentHistory as any[]) : [];
-        const historyEntry = { from: prevOwner, to: nextOwnerLabel, at: now, by: opts.assignedBy };
+              const prevHistory = Array.isArray(lead.assignmentHistory) ? (lead.assignmentHistory as any[]) : [];
+              const historyEntry = { from: prevOwner, to: nextOwnerLabel, at: now, by: opts.assignedBy };
 
-        const updated = await tx.lead.update({
-          where: { id: lead.id },
+              return tx.lead.update({
+                where: { id: lead.id },
+                data: {
+                  owner: targetOwner,
+                  status: nextStatus,
+                  assignmentHistory: [historyEntry, ...prevHistory],
+                },
+              });
+            })
+          );
+          results.push(...chunkResults);
+        }
+
+        const summaryText = opts.allocations
+          .map((g) => `${g.leadIds.length} → ${g.owner || 'Unassigned'}`)
+          .join(', ');
+
+        await tx.activityLog.create({
           data: {
-            owner: targetOwner,
-            status: nextStatus,
-            assignmentHistory: [historyEntry, ...prevHistory],
+            id: crypto.randomUUID(),
+            who: opts.assignedBy,
+            what: `bulk allocated ${results.length} lead(s) (${summaryText})`,
+            target: opts.category ? `Category: ${opts.category}` : `${results.length} leads`,
+            type: 'leads',
+            time: now,
           },
         });
-        results.push(updated);
-      }
 
-      const summaryText = opts.allocations
-        .map((g) => `${g.leadIds.length} → ${g.owner || 'Unassigned'}`)
-        .join(', ');
-
-      await tx.activityLog.create({
-        data: {
-          id: crypto.randomUUID(),
-          who: opts.assignedBy,
-          what: `bulk allocated ${results.length} lead(s) (${summaryText})`,
-          target: opts.category ? `Category: ${opts.category}` : `${results.length} leads`,
-          type: 'leads',
-          time: now,
-        },
-      });
-
-      return results;
-    });
+        return results;
+      },
+      { maxWait: 10000, timeout: 30000 }
+    );
 
     return updatedItems;
   },
