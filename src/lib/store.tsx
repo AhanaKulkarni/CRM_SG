@@ -108,9 +108,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    fetchCrmData();
+    const isLoginRoute = () => typeof window !== 'undefined' && window.location.pathname === '/login';
+    if (!isLoginRoute()) fetchCrmData();
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isLoginRoute()) {
         fetchCrmData();
       }
     }, 20000);

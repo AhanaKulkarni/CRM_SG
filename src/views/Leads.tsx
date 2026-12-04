@@ -215,6 +215,7 @@ export function LeadsView() {
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [assignTargetOwner, setAssignTargetOwner] = useState('Caller 1');
   const [assignConfirmOpen, setAssignConfirmOpen] = useState(false);
+  const [mobileLeadLimit, setMobileLeadLimit] = useState(25);
   const [assigning, setAssigning] = useState(false);
 
   // Category / Quantity / Multi-caller Allocation state
@@ -698,7 +699,8 @@ export function LeadsView() {
                 />
               </Card>
             ) : (
-              leads.map((l: any) => (
+              <>
+                {leads.slice(0, mobileLeadLimit).map((l: any) => (
                 <Card
                   key={l.id}
                   className="p-4 hover-lift cursor-pointer"
@@ -726,7 +728,17 @@ export function LeadsView() {
                     <span>Assigned: {l.owner || 'Unassigned'}</span>
                   </div>
                 </Card>
-              ))
+                ))}
+                {leads.length > mobileLeadLimit && (
+                  <Button
+                    variant="secondary"
+                    className="w-full"
+                    onClick={() => setMobileLeadLimit((n) => n + 25)}
+                  >
+                    Show more ({leads.length - mobileLeadLimit} remaining)
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </>
