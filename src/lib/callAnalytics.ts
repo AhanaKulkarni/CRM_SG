@@ -1,9 +1,26 @@
 export const IST_TIMEZONE = 'Asia/Kolkata';
 
+/**
+ * Parses both ISO-8601 (`2026-12-04T14:20:21Z`) and Plivo space-separated UTC
+ * timestamps (`2026-12-04 14:20:21` or `2026-12-04 14:20:21+00:00`) as UTC.
+ */
+export function parseUtcTimestamp(val?: string | Date | null): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
+  let s = String(val).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) {
+    s = s.replace(' ', 'T');
+    if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) s += 'Z';
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function toIstDateKey(isoOrDate?: string | Date | null): string {
   if (!isoOrDate) return '';
-  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
-  if (Number.isNaN(d.getTime())) {
+  const d = parseUtcTimestamp(isoOrDate);
+  if (!d) {
     const s = String(isoOrDate);
     return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : '';
   }
@@ -18,8 +35,8 @@ export function toIstDateKey(isoOrDate?: string | Date | null): string {
 
 export function formatIstDateTime(iso?: string | null): string {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
+  const d = parseUtcTimestamp(iso);
+  if (!d) return String(iso);
   return new Intl.DateTimeFormat('en-IN', {
     timeZone: IST_TIMEZONE,
     day: '2-digit',

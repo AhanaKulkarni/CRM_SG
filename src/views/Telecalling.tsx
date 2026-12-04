@@ -36,6 +36,7 @@ import {
   computeCallMetrics,
   computeCallerWiseAnalytics,
   formatTalkDuration,
+  parseUtcTimestamp,
   toIstDateKey,
 } from '@/lib/callAnalytics';
 import { FIELDS, TECHNICAL_RESULTS, SALES_DISPOSITIONS } from '@/lib/fields';
@@ -461,8 +462,8 @@ export function TelecallingView() {
 
   const istToday = toIstDateKey(new Date());
   const allCalls = [...(state.calls || [])].sort((a: any, b: any) => {
-    const tA = Date.parse(a.startTime || a.timestamp || a.createdAt || a.date || '') || 0;
-    const tB = Date.parse(b.startTime || b.timestamp || b.createdAt || b.date || '') || 0;
+    const tA = parseUtcTimestamp(a.startTime || a.timestamp || a.createdAt || a.date)?.getTime() || 0;
+    const tB = parseUtcTimestamp(b.startTime || b.timestamp || b.createdAt || b.date)?.getTime() || 0;
     return tB - tA;
   });
   const calls = isCaller
@@ -519,14 +520,40 @@ export function TelecallingView() {
         title="Telecalling"
         subtitle={`Plivo browser-based calling (${call.callerId || '+91 22 6985 7438'}), server-side recordings, dispositions & analytics.`}
         actions={
-          <Button
-            variant="secondary"
-            onClick={() => downloadCSV('aetherx-call-logs', calls)}
-            data-testid="export-calls-csv"
-          >
-            <FileDown className="w-4 h-4" />
-            Export CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {state.syncError ? (
+              <span className="text-[11px] font-medium text-[#E15B63] bg-[#E15B63]/10 px-2.5 py-1 rounded-lg">
+                {state.syncError}
+              </span>
+            ) : state.lastSyncAt ? (
+              <span className="text-[11px] text-[#778196]" data-testid="last-sync-time">
+                Synced{' '}
+                {new Date(state.lastSyncAt).toLocaleTimeString('en-IN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                  timeZone: 'Asia/Kolkata',
+                })}{' '}
+                IST
+              </span>
+            ) : null}
+            <Button
+              variant="secondary"
+              onClick={() => store.refresh()}
+              data-testid="refresh-calls-btn"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Refresh
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => downloadCSV('aetherx-call-logs', calls)}
+              data-testid="export-calls-csv"
+            >
+              <FileDown className="w-4 h-4" />
+              Export CSV
+            </Button>
+          </div>
         }
       />
 
@@ -743,10 +770,10 @@ export function TelecallingView() {
               label: 'Time',
               render: (c: any) => (
                 <div className="text-xs">
-                  <p className="text-[#1C2433]">{fmtDate(c.date)}</p>
+                  <p className="text-[#1C2433]">{fmtDate(toIstDateKey(c.startTime || c.date) || c.date)}</p>
                   {c.startTime && (
                     <p className="text-[11px] text-[#778196]">
-                      {new Date(c.startTime).toLocaleTimeString('en-IN', {
+                      {(parseUtcTimestamp(c.startTime) || new Date(c.startTime)).toLocaleTimeString('en-IN', {
                         hour: '2-digit',
                         minute: '2-digit',
                         timeZone: 'Asia/Kolkata',

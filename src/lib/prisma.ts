@@ -13,7 +13,10 @@ function buildRuntimeDatabaseUrl(): string | undefined {
       u.searchParams.set('pgbouncer', 'true');
     }
     if (!u.searchParams.has('connection_limit')) {
-      u.searchParams.set('connection_limit', '5');
+      u.searchParams.set('connection_limit', '15');
+    }
+    if (!u.searchParams.has('pool_timeout')) {
+      u.searchParams.set('pool_timeout', '20');
     }
     return u.toString();
   } catch {

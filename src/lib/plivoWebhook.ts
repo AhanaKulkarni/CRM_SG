@@ -111,6 +111,17 @@ export async function resolveCallingUser(opts: {
   );
 }
 
+function toUtcIso(ts?: string): string {
+  if (!ts) return '';
+  let s = String(ts).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) {
+    s = s.replace(' ', 'T');
+    if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) s += 'Z';
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? ts : d.toISOString();
+}
+
 export async function upsertPlivoCallRecord(opts: {
   callUuid: string;
   bLegCallUuid?: string;
@@ -204,9 +215,9 @@ export async function upsertPlivoCallRecord(opts: {
       callerId: existing.callerId || opts.callerId || publicCallerId,
       technicalResult: nextStatus,
       duration: opts.duration !== undefined && opts.duration > 0 ? opts.duration : existing.duration,
-      startTime: opts.startTime || existing.startTime,
-      answeredTime: opts.answeredTime || existing.answeredTime || '',
-      endTime: opts.endTime || existing.endTime,
+      startTime: toUtcIso(opts.startTime) || existing.startTime,
+      answeredTime: toUtcIso(opts.answeredTime) || existing.answeredTime || '',
+      endTime: toUtcIso(opts.endTime) || existing.endTime,
       providerRecordingUrl: opts.providerRecordingUrl || existing.providerRecordingUrl || '',
       recordingUrl: updatedRecordingProxy || '',
       recordingId: opts.recordingId || existing.recordingId || '',
@@ -236,9 +247,9 @@ export async function upsertPlivoCallRecord(opts: {
     technicalResult: opts.technicalResult || 'Initiated',
     disposition: 'Pending Classification',
     duration: opts.duration || 0,
-    startTime: opts.startTime || nowIso,
-    answeredTime: opts.answeredTime || '',
-    endTime: opts.endTime || '',
+    startTime: toUtcIso(opts.startTime) || nowIso,
+    answeredTime: toUtcIso(opts.answeredTime) || '',
+    endTime: toUtcIso(opts.endTime) || '',
     timestamp: nowIso,
     providerRecordingUrl: opts.providerRecordingUrl || '',
     recordingUrl: '',

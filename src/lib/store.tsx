@@ -64,8 +64,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [loading, setLoading] = useState(true);
+  const inFlightRef = React.useRef(false);
 
   const fetchCrmData = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const res = await fetch('/api/crm/data', { cache: 'no-store' });
       if (res.status === 401) {
@@ -83,11 +86,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setState((prev: any) => ({
           ...prev,
           ...data,
+          lastSyncAt: new Date().toISOString(),
+          syncError: '',
+        }));
+      } else {
+        setState((prev: any) => ({
+          ...prev,
+          syncError: `Sync warning (${res.status})`,
         }));
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Failed to load CRM data', e);
+      setState((prev: any) => ({
+        ...prev,
+        syncError: e?.message || 'Connection error during sync',
+      }));
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -98,7 +113,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         fetchCrmData();
       }
-    }, 15000);
+    }, 20000);
     return () => clearInterval(timer);
   }, []);
 
