@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,9 +14,9 @@ export async function GET() {
     );
   }
 
-  const all = localDb.getAll();
-  const settings = localDb.get('organisationSettings')[0] || {};
-  const org = localDb.get('organisations')[0] || {};
+  const all = await dbRepo.getAll();
+  const settings = ((await dbRepo.get('organisationSettings')) || [])[0] || {};
+  const org = ((await dbRepo.get('organisations')) || [])[0] || {};
 
   const brand = {
     name: settings.brandName || org.name || 'StartAppGuru CRM',

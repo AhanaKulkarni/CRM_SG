@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import * as plivo from 'plivo';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { mapPlivoStatus, parsePlivoWebhook, upsertPlivoCallRecord, xmlResponse } from '@/lib/plivoWebhook';
 
 export async function POST(req: Request) {
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     params.HangupCause || params.DialBLegHangupCause || ''
   );
 
-  const call = upsertPlivoCallRecord({
+  const call = await upsertPlivoCallRecord({
     callUuid,
     bLegCallUuid: params.DialBLegUUID || '',
     from: params.From,
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     endTime: params.EndTime || new Date().toISOString(),
   });
 
-  crmDb.insert('activityLogs', {
+  await dbRepo.insert('activityLogs', {
     who: call?.agent || 'Telecaller',
     what: `completed Plivo call (${technicalResult}) with`,
     target: call?.company || call?.phone || 'Contact',

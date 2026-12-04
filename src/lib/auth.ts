@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 export const SESSION_COOKIE_NAME = 'aetherx_session';
 export const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days
@@ -69,15 +69,15 @@ export async function loginUser(email: string, passwordPlain: string) {
     throw new Error('Too many login attempts. Please wait 1 minute and try again.');
   }
 
-  let user = localDb.find('authorisedUsers', (u: any) => u.email.toLowerCase() === cleanEmail);
+  let user = await dbRepo.find('authorisedUsers', (u: any) => u.email.toLowerCase() === cleanEmail);
 
-  // If user does not exist in local db yet (pure setup or serverless reset), allow first-time admin setup
+  // If user does not exist in db yet (pure setup), allow first-time admin setup
   if (!user) {
     // Only allow auto-creation on completely fresh workspace (no users at all)
-    const allUsers = localDb.get('authorisedUsers');
+    const allUsers = await dbRepo.get('authorisedUsers');
     if (allUsers.length === 0) {
-      const orgs = localDb.get('organisations');
-      const defaultOrg = orgs[0] || localDb.insert('organisations', {
+      const orgs = await dbRepo.get('organisations');
+      const defaultOrg = orgs[0] || await dbRepo.insert('organisations', {
         name: 'My Workspace',
         domain: cleanEmail.split('@')[1] || 'crm.local',
         plan: 'Growth',
@@ -89,7 +89,7 @@ export async function loginUser(email: string, passwordPlain: string) {
       });
 
       const hash = bcrypt.hashSync(passwordPlain, 10);
-      user = localDb.insert('authorisedUsers', {
+      user = await dbRepo.insert('authorisedUsers', {
         orgId: defaultOrg.id,
         name: cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
         email: cleanEmail,
@@ -133,7 +133,7 @@ export async function loginUser(email: string, passwordPlain: string) {
   const signedToken = signSessionToken(sessionPayload);
 
   // Also record in db for audit/active session tracking
-  localDb.insert('sessions', {
+  await dbRepo.insert('sessions', {
     token: signedToken,
     userId: user.id,
     expiresAt: new Date(expiresAt).toISOString(),
@@ -150,7 +150,7 @@ export async function loginUser(email: string, passwordPlain: string) {
   });
 
   // Audit log
-  localDb.insert('activityLogs', {
+  await dbRepo.insert('activityLogs', {
     who: user.name,
     what: 'signed in to workspace',
     target: 'AetherX',
@@ -187,13 +187,13 @@ export async function registerUser(
     throw new Error('Password must be at least 4 characters long.');
   }
 
-  const existing = localDb.find('authorisedUsers', (u: any) => u.email.toLowerCase() === cleanEmail);
+  const existing = await dbRepo.find('authorisedUsers', (u: any) => u.email.toLowerCase() === cleanEmail);
   if (existing) {
     throw new Error('An account with this email already exists. Please sign in instead.');
   }
 
   // Create clean new organization
-  const org = localDb.insert('organisations', {
+  const org = await dbRepo.insert('organisations', {
     name: companyName.trim() || 'My Company',
     domain: cleanEmail.split('@')[1] || 'aetherx.app',
     plan: 'Growth',
@@ -205,7 +205,7 @@ export async function registerUser(
   });
 
   const hash = bcrypt.hashSync(passwordPlain, 10);
-  const newUser = localDb.insert('authorisedUsers', {
+  const newUser = await dbRepo.insert('authorisedUsers', {
     orgId: org.id,
     name: cleanName || cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
     email: cleanEmail,
@@ -218,7 +218,7 @@ export async function registerUser(
   });
 
   // Add to employees directory
-  localDb.insert('employees', {
+  await dbRepo.insert('employees', {
     name: newUser.name,
     email: newUser.email,
     role: 'Admin',

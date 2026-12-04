@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { fetchPlivoRecordingsForCall, listAllPlivoRecordings } from '@/lib/plivo';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,7 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => ({}));
   const isPrivileged = user.role === 'Admin' || user.role === 'Developer';
-  const calls = crmDb.get('callLogs') || [];
+  const calls = (await dbRepo.get('callLogs')) || [];
 
   // Full paginated historical backfill for Admin/Developer (or when backfill=true)
   if (isPrivileged && body?.backfill !== false) {
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
         continue;
       }
 
-      crmDb.update('callLogs', matchedCall.id, {
+      await dbRepo.update('callLogs', matchedCall.id, {
         providerRecordingUrl: rec.recordingUrl,
         recordingUrl: `/api/plivo/recordings/${matchedCall.id}`,
         recordingId: rec.recordingId || matchedCall.recordingId || '',
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       (call.bLegCallUuid ? await fetchPlivoRecordingsForCall(call.bLegCallUuid) : null);
 
     if (found?.recordingUrl) {
-      crmDb.update('callLogs', call.id, {
+      await dbRepo.update('callLogs', call.id, {
         providerRecordingUrl: found.recordingUrl,
         recordingUrl: `/api/plivo/recordings/${call.id}`,
         recordingId: found.recordingId || call.recordingId || '',

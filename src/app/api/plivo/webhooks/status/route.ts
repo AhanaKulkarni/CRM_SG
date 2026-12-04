@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     params.HangupCause || ''
   );
 
-  const call = upsertPlivoCallRecord({
+  const call = await upsertPlivoCallRecord({
     callUuid,
     bLegCallUuid: params.DialBLegUUID || '',
     from: params.From,

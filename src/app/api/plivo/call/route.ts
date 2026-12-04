@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { initiateServerPlivoCall } from '@/lib/plivo';
 import { getAuthorizedPlivoCallerId } from '@/lib/rbac';
 
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
     }
 
     if (body.leadId) {
-      const lead = (crmDb.get('leads') || []).find((l: any) => l.id === body.leadId);
+      const lead = ((await dbRepo.get('leads')) || []).find((l: any) => l.id === body.leadId);
       if (lead && (lead.dnc || lead.status === 'Do Not Call')) {
         return NextResponse.json({ error: 'Lead is marked Do Not Call (DNC)' }, { status: 403 });
       }

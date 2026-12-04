@@ -25,7 +25,7 @@ async function handleAnswer(req: Request) {
   const leadIdHint = params['X-PH-LeadId'] || '';
   const customerIdHint = params['X-PH-CustomerId'] || '';
 
-  const callingUser = resolveCallingUser({
+  const callingUser = await resolveCallingUser({
     employeeId: employeeIdHint,
     agentHint,
     from,
@@ -47,7 +47,7 @@ async function handleAnswer(req: Request) {
     effectiveCallerId = auth.callerId;
   }
 
-  upsertPlivoCallRecord({
+  await upsertPlivoCallRecord({
     callUuid,
     from,
     to,

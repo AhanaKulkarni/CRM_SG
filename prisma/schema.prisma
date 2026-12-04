@@ -1,0 +1,474 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Organisation {
+  id             String   @id
+  name           String
+  domain         String?
+  plan           String   @default("Pro")
+  users          Int      @default(4)
+  status         String   @default("Active")
+  logo           String?  @default("/logo.png")
+  primaryColor   String   @default("#6965ED") @map("primary_color")
+  secondaryColor String   @default("#8B83F6") @map("secondary_color")
+  region         String   @default("Mumbai (ap-south-1)")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("organisations")
+}
+
+model AuthorisedUser {
+  id               String   @id
+  orgId            String?  @map("org_id")
+  name             String
+  email            String   @unique
+  passwordHash     String   @map("password_hash")
+  role             String   @default("Caller")
+  designation      String?  @default("Team Member")
+  assignedCallerId String?  @default("") @map("assigned_caller_id")
+  phone            String?  @default("")
+  avatar           String?  @default("")
+  status           String   @default("Active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([email])
+  @@map("authorised_users")
+}
+
+model Session {
+  id        String   @id
+  token     String   @unique
+  userId    String   @map("user_id")
+  expiresAt String   @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model OrganisationSettings {
+  id             String   @id
+  orgId          String?  @map("org_id")
+  brandName      String   @default("StartAppGuru CRM") @map("brand_name")
+  brandShort     String?  @default("StartAppGuru") @map("brand_short")
+  logo           String?  @default("/logo.png")
+  favicon        String?  @default("/logo.png")
+  primaryColor   String   @default("#1E2B6D") @map("primary_color")
+  secondaryColor String   @default("#22C55E") @map("secondary_color")
+  loginHeadline  String?  @map("login_headline")
+  loginSub       String?  @map("login_sub")
+  legalName      String?  @map("legal_name")
+  gstNumber      String?  @map("gst_number")
+  billingEmail   String?  @map("billing_email")
+  phone          String?
+  website        String?
+  address        String?
+  currency       String   @default("INR")
+  timezone       String   @default("Asia/Kolkata")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("organisation_settings")
+}
+
+model Employee {
+  id               String   @id
+  orgId            String?  @map("org_id")
+  name             String
+  email            String
+  phone            String?  @default("")
+  dept             String   @default("Telecalling")
+  designation      String   @default("Telecalling Executive")
+  role             String   @default("Caller")
+  assignedCallerId String?  @default("") @map("assigned_caller_id")
+  status           String   @default("Active")
+  attendance       Int      @default(95)
+  score            Int      @default(85)
+  color            String?  @default("#6366F1")
+  location         String?  @default("Mumbai")
+  leadsHandled     Int?     @default(0) @map("leads_handled")
+  dealsWon         Int?     @default(0) @map("deals_won")
+  joined           String?  @default("")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([email])
+  @@map("employees")
+}
+
+model Lead {
+  id                String   @id
+  orgId             String?  @map("org_id")
+  name              String
+  company           String   @default("Direct Lead")
+  category          String?  @default("")
+  email             String?  @default("")
+  phone             String?  @default("")
+  source            String   @default("Website")
+  status            String   @default("New")
+  priority          String   @default("Medium")
+  owner             String?  @default("")
+  value             Float    @default(50000)
+  city              String?  @default("")
+  notes             String?  @default("")
+  nextFollowUp      String?  @default("") @map("next_follow_up")
+  lastCalled        String?  @default("") @map("last_called")
+  dnc               Boolean  @default(false)
+  assignmentHistory Json     @default("[]") @map("assignment_history")
+  created           String   @default("")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([owner])
+  @@index([phone])
+  @@index([email])
+  @@index([company])
+  @@map("leads")
+}
+
+model Customer {
+  id           String   @id
+  orgId        String?  @map("org_id")
+  name         String
+  company      String   @default("")
+  email        String?  @default("")
+  phone        String?  @default("")
+  city         String?  @default("")
+  segment      String   @default("SMB")
+  status       String   @default("Active")
+  ltv          Float    @default(0)
+  owner        String?  @default("")
+  since        String   @default("")
+  lastContact  String?  @default("") @map("last_contact")
+  interactions Json     @default("[]")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("customers")
+}
+
+model Task {
+  id          String   @id
+  orgId       String?  @map("org_id")
+  title       String
+  description String?  @default("")
+  assignee    String?  @default("")
+  priority    String   @default("Medium")
+  status      String   @default("To Do")
+  due         String   @default("")
+  related     String?  @default("")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("tasks")
+}
+
+model Todo {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  text      String
+  done      Boolean  @default(false)
+  scope     String   @default("personal")
+  due       String?  @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("todos")
+}
+
+model CalendarEvent {
+  id                    String   @id
+  orgId                 String?  @map("org_id")
+  title                 String
+  date                  String
+  time                  String
+  duration              Int      @default(30)
+  type                  String   @default("Meeting")
+  withPerson            String?  @default("") @map("with_person")
+  relatedLeadOrCustomer String?  @default("") @map("related_lead_or_customer")
+  description           String?  @default("")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("calendar_events")
+}
+
+model Reminder {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  title     String
+  type      String   @default("Follow-up")
+  due       String   @default("")
+  time      String   @default("10:00")
+  owner     String?  @default("")
+  done      Boolean  @default(false)
+  auto      Boolean  @default(false)
+  related   String?  @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("reminders")
+}
+
+model Notification {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  title     String
+  body      String
+  type      String   @default("system")
+  read      Boolean  @default(false)
+  time      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("notifications")
+}
+
+model MarketingCampaign {
+  id          String   @id
+  orgId       String?  @map("org_id")
+  name        String
+  channel     String
+  status      String   @default("Scheduled")
+  budget      Float    @default(100000)
+  spend       Float    @default(0)
+  leads       Int      @default(0)
+  conversions Int      @default(0)
+  revenue     Float    @default(0)
+  start       String   @default("")
+  end         String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("marketing_campaigns")
+}
+
+model CallLog {
+  id                   String   @id
+  orgId                String?  @map("org_id")
+  providerCallId       String?  @default("") @map("provider_call_id")
+  bLegCallUuid         String?  @default("") @map("b_leg_call_uuid")
+  provider             String   @default("plivo")
+  employeeId           String?  @default("") @map("employee_id")
+  leadId               String?  @default("") @map("lead_id")
+  customerId           String?  @default("") @map("customer_id")
+  callerId             String?  @default("") @map("caller_id")
+  contact              String
+  company              String?  @default("")
+  phone                String?  @default("")
+  agent                String
+  direction            String   @default("Outbound")
+  technicalResult      String?  @default("Initiated") @map("technical_result")
+  disposition          String   @default("Pending Classification")
+  duration             Int      @default(0)
+  startTime            String?  @default("") @map("start_time")
+  answeredTime         String?  @default("") @map("answered_time")
+  endTime              String?  @default("") @map("end_time")
+  timestamp            String?  @default("")
+  providerRecordingUrl String?  @default("") @map("provider_recording_url")
+  recordingUrl         String?  @default("") @map("recording_url")
+  recordingId          String?  @default("") @map("recording_id")
+  recordingFormat      String?  @default("") @map("recording_format")
+  recordingTimestamp   String?  @default("") @map("recording_timestamp")
+  recordingDuration    Int      @default(0) @map("recording_duration")
+  recordingStatus      String?  @default("Processing") @map("recording_status")
+  date                 String
+  followUp             String?  @default("") @map("follow_up")
+  followUpTime         String?  @default("") @map("follow_up_time")
+  notes                String?  @default("")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@index([providerCallId])
+  @@index([bLegCallUuid])
+  @@index([leadId])
+  @@index([employeeId])
+  @@index([agent])
+  @@map("call_logs")
+}
+
+model Note {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  title     String
+  body      String
+  type      String   @default("Internal")
+  related   String?  @default("")
+  author    String
+  date      String
+  pinned    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("notes")
+}
+
+model Invoice {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  number    String
+  customer  String
+  items     Json     @default("[]")
+  tax       Float    @default(18)
+  status    String   @default("Pending")
+  issue     String   @default("")
+  due       String   @default("")
+  paidOn    String?  @default("") @map("paid_on")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("invoices")
+}
+
+model ChatChannel {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  name      String
+  type      String   @default("channel")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("chat_channels")
+}
+
+model ChatMessage {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  channel   String
+  sender    String
+  text      String
+  time      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("chat_messages")
+}
+
+model SupportTicket {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  subject   String
+  customer  String
+  priority  String   @default("Medium")
+  status    String   @default("Open")
+  assignee  String?  @default("")
+  created   String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("support_tickets")
+}
+
+model AutomationWorkflow {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  name      String
+  trigger   String
+  action    String
+  active    Boolean  @default(true)
+  runs      Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("automation_workflows")
+}
+
+model WorkflowRun {
+  id         String   @id
+  orgId      String?  @map("org_id")
+  workflowId String   @map("workflow_id")
+  status     String   @default("Success")
+  details    String?  @default("")
+  time       String
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("workflow_runs")
+}
+
+model Integration {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  name      String
+  connected Boolean  @default(false)
+  config    Json     @default("{}")
+  lastSync  String?  @map("last_sync")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("integrations")
+}
+
+model ActivityLog {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  who       String
+  what      String
+  target    String?  @default("")
+  type      String   @default("system")
+  time      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("activity_logs")
+}
+
+model Enquiry {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  name      String
+  email     String?  @default("")
+  phone     String?  @default("")
+  message   String?  @default("")
+  source    String   @default("Website")
+  status    String   @default("New")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("enquiries")
+}
+
+model Subscription {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  plan      String   @default("Pro")
+  seats     Int      @default(4)
+  renews    String   @default("2026-12-31")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("subscriptions")
+}
+
+model BillingHistory {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  date      String
+  amount    Float
+  status    String   @default("Paid")
+  invoiceId String?  @map("invoice_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("billing_history")
+}
+
+model FormField {
+  id        String   @id
+  orgId     String?  @map("org_id")
+  label     String
+  type      String   @default("text")
+  required  Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("form_fields")
+}

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 // Technical result normalization helper
 function normalizeTechnicalResult(status: string = ''): string {
@@ -85,11 +85,11 @@ export async function POST(req: Request) {
     const targetDigits = normPhone(customerPhone);
 
     // Look up matching lead in CRM
-    const leads = crmDb.get('leads') || [];
+    const leads = (await dbRepo.get('leads')) || [];
     const matchedLead = leads.find((l: any) => targetDigits && normPhone(l.phone) === targetDigits);
 
     // Look up agent name in employees
-    const employees = crmDb.get('employees') || [];
+    const employees = (await dbRepo.get('employees')) || [];
     const matchedAgent = employees.find(
       (e: any) =>
         e.name.toLowerCase() === agentIdentifier.toLowerCase() ||
@@ -102,7 +102,7 @@ export async function POST(req: Request) {
     const companyName = matchedLead ? matchedLead.company : 'Direct Call';
 
     // Idempotency: Check if call record with this providerCallId already exists
-    const existingCalls = crmDb.get('callLogs') || [];
+    const existingCalls = (await dbRepo.get('callLogs')) || [];
     const existingCall = existingCalls.find((c: any) => c.providerCallId === providerCallId);
 
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -110,7 +110,7 @@ export async function POST(req: Request) {
     let resultCall;
     if (existingCall) {
       // Update existing record with final details (e.g. duration, recordingUrl, final status)
-      resultCall = crmDb.update('callLogs', existingCall.id, {
+      resultCall = await dbRepo.update('callLogs', existingCall.id, {
         duration: duration || existingCall.duration,
         recordingUrl: recordingUrl || existingCall.recordingUrl,
         technicalResult,
@@ -118,7 +118,7 @@ export async function POST(req: Request) {
       });
     } else {
       // Insert new call record
-      resultCall = crmDb.insert('callLogs', {
+      resultCall = await dbRepo.insert('callLogs', {
         providerCallId,
         contact: contactName,
         company: companyName,
@@ -138,7 +138,7 @@ export async function POST(req: Request) {
     // If matched lead exists, update its stage & last called date
     if (matchedLead) {
       const isNew = matchedLead.status === 'New';
-      crmDb.update('leads', matchedLead.id, {
+      await dbRepo.update('leads', matchedLead.id, {
         lastCalled: todayIso,
         status: isNew
           ? technicalResult === 'Answered/Connected'
@@ -149,7 +149,7 @@ export async function POST(req: Request) {
     }
 
     // Add activity log
-    crmDb.insert('activityLogs', {
+    await dbRepo.insert('activityLogs', {
       who: agentName,
       what: `completed telephony call (${technicalResult}) with`,
       target: companyName,

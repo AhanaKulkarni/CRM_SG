@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     ? new Date(Number(params.RecordingStartMs)).toISOString()
     : new Date().toISOString();
 
-  const call = upsertPlivoCallRecord({
+  const call = await upsertPlivoCallRecord({
     callUuid,
     bLegCallUuid: params.DialBLegUUID || '',
     from: params.From,

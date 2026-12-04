@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 const VALID_COLLECTIONS: Record<string, string> = {
   leads: 'leads',
@@ -53,12 +53,12 @@ export async function POST(
     if (user.role === 'Caller' && params.collection === 'leads') {
       body.owner = user.name;
     }
-    const created = localDb.insert(colKey, body);
+    const created = await dbRepo.insert(colKey, body);
 
     // Also trigger activity log if applicable
     if (['leads', 'customers', 'invoices', 'calls', 'tasks'].includes(params.collection)) {
       const targetName = body.company || body.name || body.title || body.number || 'record';
-      localDb.insert('activityLogs', {
+      await dbRepo.insert('activityLogs', {
         who: user.name,
         what: `created ${params.collection.slice(0, -1)}`,
         target: targetName,

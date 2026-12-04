@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 const VALID_COLLECTIONS: Record<string, string> = {
   leads: 'leads',
@@ -57,7 +57,7 @@ export async function PUT(
   try {
     const patch = await request.json();
     if (user.role === 'Caller' && params.collection === 'leads') {
-      const existing = localDb.find('leads', (l: any) => l.id === params.id);
+      const existing = await dbRepo.find('leads', (l: any) => l.id === params.id);
       if (!existing || existing.owner !== user.name) {
         return NextResponse.json(
           { error: 'Forbidden: You can only update leads assigned to you.' },
@@ -67,7 +67,7 @@ export async function PUT(
       delete patch.owner;
       delete patch.assignmentHistory;
     }
-    const updated = localDb.update(colKey, params.id, patch);
+    const updated = await dbRepo.update(colKey, params.id, patch);
     if (!updated) {
       return NextResponse.json({ error: 'Record not found' }, { status: 404 });
     }
@@ -112,7 +112,7 @@ export async function DELETE(
         { status: 403 }
       );
     }
-    const success = localDb.delete(colKey, params.id);
+    const success = await dbRepo.delete(colKey, params.id);
     if (!success) {
       return NextResponse.json({ error: 'Record not found' }, { status: 404 });
     }

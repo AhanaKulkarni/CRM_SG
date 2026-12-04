@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { configurePlivoApplicationWebhooks } from '@/lib/plivo';
 
 export async function POST(req: Request) {
@@ -17,7 +17,7 @@ export async function POST(req: Request) {
     const baseUrl = `${url.protocol}//${url.host}`;
     const result = await configurePlivoApplicationWebhooks(baseUrl);
 
-    crmDb.insert('activityLogs', {
+    await dbRepo.insert('activityLogs', {
       who: user.name,
       what: 'updated Plivo Voice Application webhooks',
       target: result.answerUrl,

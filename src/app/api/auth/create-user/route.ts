@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import bcrypt from 'bcryptjs';
 
 // POST /api/auth/create-user
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const existing = localDb.find('authorisedUsers', (u: any) => u.email.toLowerCase() === cleanEmail);
+    const existing = await dbRepo.find('authorisedUsers', (u: any) => u.email.toLowerCase() === cleanEmail);
     if (existing) {
       return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
     }
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     }
 
     const hash = bcrypt.hashSync(password, 10);
-    const newUser = localDb.insert('authorisedUsers', {
+    const newUser = await dbRepo.insert('authorisedUsers', {
       orgId: session.orgId,
       name: name.trim(),
       email: cleanEmail,
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       status: 'Active',
     });
 
-    localDb.insert('activityLogs', {
+    await dbRepo.insert('activityLogs', {
       who: session.name,
       what: `created ${role} account`,
       target: cleanEmail,
@@ -55,9 +55,9 @@ export async function POST(request: Request) {
     });
 
     // Also add to employees directory if not already there
-    const empExists = localDb.find('employees', (e: any) => e.email?.toLowerCase() === cleanEmail);
+    const empExists = await dbRepo.find('employees', (e: any) => e.email?.toLowerCase() === cleanEmail);
     if (!empExists) {
-      localDb.insert('employees', {
+      await dbRepo.insert('employees', {
         name: newUser.name,
         email: newUser.email,
         role,

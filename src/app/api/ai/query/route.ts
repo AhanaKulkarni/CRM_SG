@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 const inr = (n: number) => '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN');
 const invTotal = (iv: any) => (iv.items || []).reduce((a: number, i: any) => a + (i.qty || 1) * (i.rate || 0), 0) * (1 + (iv.tax || 0) / 100);
@@ -18,16 +18,16 @@ export async function POST(request: Request) {
 
   const t = query.toLowerCase();
   const isCaller = user.role === 'Caller';
-  const rawLeads = localDb.get('leads');
+  const rawLeads = await dbRepo.get('leads');
   const leads = isCaller ? rawLeads.filter((l: any) => l.owner === user.name) : rawLeads;
-  const customers = localDb.get('customers');
-  const invoices = localDb.get('invoices');
-  const rawTasks = localDb.get('tasks');
+  const customers = await dbRepo.get('customers');
+  const invoices = await dbRepo.get('invoices');
+  const rawTasks = await dbRepo.get('tasks');
   const tasks = isCaller ? rawTasks.filter((t: any) => t.assignee === user.name) : rawTasks;
-  const rawCalls = localDb.get('callLogs');
+  const rawCalls = await dbRepo.get('callLogs');
   const calls = isCaller ? rawCalls.filter((c: any) => c.employeeId === user.id || c.agent === user.name) : rawCalls;
-  const notes = localDb.get('notes');
-  const employees = localDb.get('employees');
+  const notes = await dbRepo.get('notes');
+  const employees = await dbRepo.get('employees');
 
   const today = new Date().toISOString().slice(0, 10);
 
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
 
   if (emailMatch || phoneMatch) {
     const nameGuess = (query.match(/(?:i am|i'm|my name is|this is)\s+([a-z]+(?:\s[a-z]+)?)/i) || [])[1];
-    const newLead = localDb.insert('leads', {
+    const newLead = await dbRepo.insert('leads', {
       name: nameGuess ? nameGuess.replace(/\b\w/g, (c: string) => c.toUpperCase()) : 'Chatbot Visitor',
       company: 'Website enquiry',
       email: emailMatch?.[0] || '',
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
       created: today,
     });
 
-    localDb.insert('notifications', {
+    await dbRepo.insert('notifications', {
       title: 'Chatbot captured lead',
       body: `${newLead.name} was qualified via chatbot`,
       type: 'lead',
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
   // Meeting / demo booking
   if (/book|demo|appointment|schedule|meeting/.test(t)) {
     const targetComp = company?.company || 'Scheduled demo';
-    const ev = localDb.insert('calendarEvents', {
+    const ev = await dbRepo.insert('calendarEvents', {
       title: `Product demo · ${targetComp}`,
       date: new Date(Date.now() + 864e5).toISOString().slice(0, 10),
       time: '11:00',
@@ -81,7 +81,7 @@ export async function POST(request: Request) {
       withPerson: user.name,
     });
 
-    localDb.insert('notifications', {
+    await dbRepo.insert('notifications', {
       title: 'Demo booked via AI',
       body: `${ev.title} scheduled for tomorrow at 11:00 AM`,
       type: 'meeting',
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
   // Create task / follow-up
   if (/task|follow[- ]?up|remind/.test(t)) {
     const target = company?.company || (leads[0]?.company ? leads[0].company : 'New lead');
-    localDb.insert('tasks', {
+    await dbRepo.insert('tasks', {
       title: `Follow up with ${target}`,
       assignee: user.name,
       priority: 'High',

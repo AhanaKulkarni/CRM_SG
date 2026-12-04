@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { getPlivoEnvStatus, verifyPlivoConnection } from '@/lib/plivo';
 
 export async function GET() {
@@ -28,7 +28,7 @@ export async function POST() {
 
   const result = await verifyPlivoConnection();
 
-  crmDb.insert('activityLogs', {
+  await dbRepo.insert('activityLogs', {
     who: user.name,
     what: result.connected ? 'verified Plivo API connection' : 'failed Plivo API connection test',
     target: 'Plivo Telephony',

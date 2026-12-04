@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 interface AllocationGroup {
   owner: string;
@@ -49,8 +49,8 @@ export async function POST(request: Request) {
     }
 
     // Validate all target owners and ensure zero duplicate leadIds across groups
-    const employees = localDb.get('employees') || [];
-    const users = localDb.get('authorisedUsers') || [];
+    const employees = (await dbRepo.get('employees')) || [];
+    const users = (await dbRepo.get('authorisedUsers')) || [];
     const validNames = new Set(
       [...employees, ...users].map((u: any) => String(u.name || '').trim()).filter(Boolean)
     );
@@ -74,7 +74,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const allLeads = localDb.get('leads') || [];
+    const allLeads = (await dbRepo.get('leads')) || [];
     const foundIds = new Set(allLeads.filter((l: any) => ownerByLeadId.has(l.id)).map((l: any) => l.id));
     const missing = Array.from(ownerByLeadId.keys()).filter((id) => !foundIds.has(id));
 
@@ -85,53 +85,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const now = new Date().toISOString();
-    const updatedItems: any[] = [];
-
-    const nextLeads = allLeads.map((lead: any) => {
-      if (!ownerByLeadId.has(lead.id)) return lead;
-
-      const targetOwner = ownerByLeadId.get(lead.id) || '';
-      const prevOwner = lead.owner || 'Unassigned';
-      const nextOwnerLabel = targetOwner || 'Unassigned';
-      let nextStatus = lead.status;
-      if (targetOwner && lead.status === 'New') {
-        nextStatus = 'Assigned';
-      } else if (!targetOwner && lead.status === 'Assigned') {
-        nextStatus = 'New';
-      }
-
-      const historyEntry = {
-        from: prevOwner,
-        to: nextOwnerLabel,
-        at: now,
-        by: user.name,
-      };
-
-      const updated = {
-        ...lead,
-        owner: targetOwner,
-        status: nextStatus,
-        assignmentHistory: [historyEntry, ...(Array.isArray(lead.assignmentHistory) ? lead.assignmentHistory : [])],
-        updatedAt: now,
-      };
-      updatedItems.push(updated);
-      return updated;
-    });
-
-    // Atomic single-write update for all allocated leads
-    localDb.set('leads', nextLeads);
-
-    const summaryText = allocations
-      .map((g) => `${g.leadIds.length} → ${g.owner || 'Unassigned'}`)
-      .join(', ');
-
-    localDb.insert('activityLogs', {
-      who: user.name,
-      what: `bulk allocated ${updatedItems.length} lead(s) (${summaryText})`,
-      target: body?.category ? `Category: ${body.category}` : `${updatedItems.length} leads`,
-      type: 'leads',
-      time: now,
+    const updatedItems = await dbRepo.bulkAssignLeads({
+      allocations,
+      assignedBy: user.name,
+      category: body?.category,
     });
 
     return NextResponse.json({

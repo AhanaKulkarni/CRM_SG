@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 
 export async function POST(req: Request) {
   try {
@@ -31,10 +31,10 @@ export async function POST(req: Request) {
       created: new Date().toISOString().slice(0, 10),
     };
 
-    const newLead = await crmDb.insert('leads', leadData);
+    const newLead = await dbRepo.insert('leads', leadData);
 
     // Also record enquiry
-    await crmDb.insert('enquiries', {
+    await dbRepo.insert('enquiries', {
       name,
       email,
       phone,
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
     });
 
     // Create notification
-    await crmDb.insert('notifications', {
+    await dbRepo.insert('notifications', {
       title: 'New website enquiry',
       text: `${name} submitted the contact form (${newLead.company})`,
       category: 'lead',

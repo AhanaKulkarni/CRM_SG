@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import * as plivo from 'plivo';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { AETHERX_PUBLIC_CALLER_ID_DISPLAY, getPlivoEnv, validatePlivoWebhookSignature } from './plivo';
 import { getAuthorizedPlivoCallerId } from './rbac';
 
@@ -90,12 +90,12 @@ export function normPhone(p: string) {
   return (p || '').replace(/\D/g, '').slice(-10);
 }
 
-export function resolveCallingUser(opts: {
+export async function resolveCallingUser(opts: {
   employeeId?: string;
   agentHint?: string;
   from?: string;
 }) {
-  const users = crmDb.get('authorisedUsers') || [];
+  const users = (await dbRepo.get('authorisedUsers')) || [];
   if (opts.employeeId) {
     const byId = users.find((u: any) => u.id === opts.employeeId);
     if (byId) return byId;
@@ -111,7 +111,7 @@ export function resolveCallingUser(opts: {
   );
 }
 
-export function upsertPlivoCallRecord(opts: {
+export async function upsertPlivoCallRecord(opts: {
   callUuid: string;
   bLegCallUuid?: string;
   from?: string;
@@ -135,7 +135,7 @@ export function upsertPlivoCallRecord(opts: {
   customerIdHint?: string;
   eventNote?: string;
 }) {
-  const existingCalls = crmDb.get('callLogs') || [];
+  const existingCalls = (await dbRepo.get('callLogs')) || [];
   const existing = existingCalls.find(
     (c: any) =>
       c.providerCallId === opts.callUuid ||
@@ -150,8 +150,8 @@ export function upsertPlivoCallRecord(opts: {
   const targetPhone = opts.direction === 'Inbound' ? opts.from || '' : opts.to || '';
   const digits = normPhone(targetPhone);
 
-  const leads = crmDb.get('leads') || [];
-  const customers = crmDb.get('customers') || [];
+  const leads = (await dbRepo.get('leads')) || [];
+  const customers = (await dbRepo.get('customers')) || [];
 
   const matchedLead =
     (opts.leadIdHint && leads.find((l: any) => l.id === opts.leadIdHint)) ||
@@ -161,8 +161,8 @@ export function upsertPlivoCallRecord(opts: {
     (opts.customerIdHint && customers.find((c: any) => c.id === opts.customerIdHint)) ||
     customers.find((c: any) => digits && normPhone(c.phone) === digits);
 
-  const users = crmDb.get('authorisedUsers') || [];
-  const employees = crmDb.get('employees') || [];
+  const users = (await dbRepo.get('authorisedUsers')) || [];
+  const employees = (await dbRepo.get('employees')) || [];
   const hint = (opts.agentHint || opts.from || '').replace(/^sip:/i, '').split('@')[0];
   const cleanHint = hint.replace(/^aetherx_/, '').toLowerCase();
 
@@ -187,7 +187,7 @@ export function upsertPlivoCallRecord(opts: {
       ? `/api/plivo/recordings/${existing.id}`
       : existing.recordingUrl;
 
-    return crmDb.update('callLogs', existing.id, {
+    return await dbRepo.update('callLogs', existing.id, {
       bLegCallUuid: opts.bLegCallUuid || existing.bLegCallUuid || '',
       leadId: existing.leadId || matchedLead?.id || opts.leadIdHint || '',
       customerId: existing.customerId || matchedCustomer?.id || opts.customerIdHint || '',
@@ -211,7 +211,7 @@ export function upsertPlivoCallRecord(opts: {
     });
   }
 
-  const created = crmDb.insert('callLogs', {
+  const created = await dbRepo.insert('callLogs', {
     providerCallId: opts.callUuid,
     bLegCallUuid: opts.bLegCallUuid || '',
     provider: 'plivo',
@@ -244,13 +244,13 @@ export function upsertPlivoCallRecord(opts: {
   });
 
   if (opts.providerRecordingUrl && created?.id) {
-    crmDb.update('callLogs', created.id, {
+    await dbRepo.update('callLogs', created.id, {
       recordingUrl: `/api/plivo/recordings/${created.id}`,
     });
   }
 
   if (matchedLead) {
-    crmDb.update('leads', matchedLead.id, {
+    await dbRepo.update('leads', matchedLead.id, {
       lastCalled: todayIso,
       status: matchedLead.status === 'New' || matchedLead.status === 'Assigned' ? 'Attempted' : matchedLead.status,
     });

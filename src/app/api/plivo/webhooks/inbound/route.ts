@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import {
   buildPlivoAnswerXml,
   normPhone,
@@ -21,7 +21,7 @@ async function handleInbound(req: Request) {
   const toDigits = normPhone(to);
   const recordCall = params.Record === 'true';
 
-  const users = crmDb.get('authorisedUsers') || [];
+  const users = (await dbRepo.get('authorisedUsers')) || [];
   // Route inbound call to the specific Caller whose assigned Plivo number was dialed
   let targetUser = users.find((u: any) => {
     if (u.role !== 'Caller' || u.status !== 'Active') return false;
@@ -39,7 +39,7 @@ async function handleInbound(req: Request) {
     .replace(/[^a-z0-9]/g, '');
   const endpointUser = `aetherx_${cleanId}`;
 
-  upsertPlivoCallRecord({
+  await upsertPlivoCallRecord({
     callUuid,
     from,
     to,

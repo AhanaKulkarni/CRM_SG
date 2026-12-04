@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { localDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { LeadDuplicateIndex, validateLeadCandidate } from '@/lib/leadImport';
 
 export async function POST(request: Request) {
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     }
 
     const isCaller = user.role === 'Caller';
-    const existingLeads = localDb.get('leads') || [];
+    const existingLeads = (await dbRepo.get('leads')) || [];
     const crmIndex = new LeadDuplicateIndex(existingLeads);
     const batchIndex = new LeadDuplicateIndex([]);
     const acceptedBatch: any[] = [];
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
             if (!ex.category && category) patch.category = category;
             if (!ex.notes && candidate.notes) patch.notes = candidate.notes;
             if (Object.keys(patch).length > 0) {
-              localDb.update('leads', ex.id, patch);
+              await dbRepo.update('leads', ex.id, patch);
               updated++;
               continue;
             }
@@ -103,11 +103,11 @@ export async function POST(request: Request) {
       batchIndex.add(candidate);
     }
 
-    const createdItems = acceptedBatch.length > 0 ? localDb.insertMany('leads', acceptedBatch) : [];
-    const totalInDb = (localDb.get('leads') || []).length;
+    const createdItems = acceptedBatch.length > 0 ? await dbRepo.insertMany('leads', acceptedBatch) : [];
+    const totalInDb = ((await dbRepo.get('leads')) || []).length;
 
     if (createdItems.length > 0 || updated > 0) {
-      localDb.insert('activityLogs', {
+      await dbRepo.insert('activityLogs', {
         who: user.name,
         what: `bulk imported ${createdItems.length} lead(s)${updated > 0 ? ` & updated ${updated}` : ''}`,
         target: `${createdItems.length} imported · ${crmDuplicates + fileDuplicates} duplicate · ${invalid} invalid`,

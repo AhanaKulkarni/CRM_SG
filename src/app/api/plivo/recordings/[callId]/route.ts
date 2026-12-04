@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { crmDb } from '@/db';
+import { dbRepo } from '@/db/repo';
 import { fetchPlivoRecordingsForCall, fetchPlivoRecordingStream } from '@/lib/plivo';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +14,7 @@ export async function GET(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const calls = crmDb.get('callLogs') || [];
+  const calls = (await dbRepo.get('callLogs')) || [];
   const call = calls.find(
     (c: any) => c.id === params.callId || c.providerCallId === params.callId
   );
@@ -37,7 +37,7 @@ export async function GET(
       (call.bLegCallUuid ? await fetchPlivoRecordingsForCall(call.bLegCallUuid) : null);
     if (synced?.recordingUrl) {
       rawUrl = synced.recordingUrl;
-      crmDb.update('callLogs', call.id, {
+      await dbRepo.update('callLogs', call.id, {
         providerRecordingUrl: synced.recordingUrl,
         recordingUrl: `/api/plivo/recordings/${call.id}`,
         recordingDuration: synced.recordingDuration || call.recordingDuration || 0,

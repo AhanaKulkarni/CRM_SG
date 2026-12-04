@@ -34,7 +34,7 @@ if (databaseUrl) {
 }
 
 // Initial seed data — 4 operational accounts (@startappguru) + 1 Developer account
-function getInitialDbState() {
+export function getInitialDbState() {
   const now = new Date().toISOString();
   const defaultOrgId = '00000000-0000-0000-0000-000000000001';
 

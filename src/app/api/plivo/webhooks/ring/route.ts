@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     ? 'Answered/Connected'
     : mapPlivoStatus(status);
 
-  const call = upsertPlivoCallRecord({
+  const call = await upsertPlivoCallRecord({
     callUuid,
     from: params.From,
     to: params.To,
