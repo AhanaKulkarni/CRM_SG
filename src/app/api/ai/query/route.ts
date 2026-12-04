@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
+import { isLeadOwnedByUser } from '@/lib/rbac';
 
 const inr = (n: number) => '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN');
 const invTotal = (iv: any) => (iv.items || []).reduce((a: number, i: any) => a + (i.qty || 1) * (i.rate || 0), 0) * (1 + (iv.tax || 0) / 100);
@@ -19,7 +20,8 @@ export async function POST(request: Request) {
   const t = query.toLowerCase();
   const isCaller = user.role === 'Caller';
   const rawLeads = await dbRepo.get('leads');
-  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === user.name) : rawLeads;
+  const employees = await dbRepo.get('employees');
+  const leads = isCaller ? rawLeads.filter((l: any) => isLeadOwnedByUser(l, user, employees)) : rawLeads;
   const customers = await dbRepo.get('customers');
   const invoices = await dbRepo.get('invoices');
   const rawTasks = await dbRepo.get('tasks');
@@ -27,7 +29,6 @@ export async function POST(request: Request) {
   const rawCalls = await dbRepo.get('callLogs');
   const calls = isCaller ? rawCalls.filter((c: any) => c.employeeId === user.id || c.agent === user.name) : rawCalls;
   const notes = await dbRepo.get('notes');
-  const employees = await dbRepo.get('employees');
 
   const today = new Date().toISOString().slice(0, 10);
 

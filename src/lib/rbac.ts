@@ -23,6 +23,34 @@ export function isAdminOrDeveloper(user: { role?: string } | null | undefined): 
   return user?.role === 'Admin' || user?.role === 'Developer';
 }
 
+/**
+ * Matches lead ownership consistently across display name ("Caller 3"),
+ * user ID ("10000000-0000-0000-0000-000000000005"), email ("caller3@startappguru"),
+ * and employee ID ("emp-caller3") so assignments never break on identity format.
+ */
+export function isLeadOwnedByUser(
+  lead: { owner?: string | null; ownerId?: string | null } | null | undefined,
+  user: { id?: string; name?: string; email?: string } | null | undefined,
+  employees: Array<{ id?: string; name?: string; email?: string }> = []
+): boolean {
+  if (!lead || !user) return false;
+  const rawOwner = String(lead.owner || '').trim().toLowerCase();
+  const rawOwnerId = String(lead.ownerId || '').trim().toLowerCase();
+  if (!rawOwner && !rawOwnerId) return false;
+
+  const candidates = new Set<string>();
+  if (user.name) candidates.add(String(user.name).trim().toLowerCase());
+  if (user.id) candidates.add(String(user.id).trim().toLowerCase());
+  if (user.email) {
+    const cleanEmail = String(user.email).trim().toLowerCase();
+    candidates.add(cleanEmail);
+    const matchedEmp = employees.find((e) => String(e?.email || '').trim().toLowerCase() === cleanEmail);
+    if (matchedEmp?.id) candidates.add(String(matchedEmp.id).trim().toLowerCase());
+    if (matchedEmp?.name) candidates.add(String(matchedEmp.name).trim().toLowerCase());
+  }
+  return (rawOwner && candidates.has(rawOwner)) || (rawOwnerId && candidates.has(rawOwnerId));
+}
+
 export function normalizePhoneDigits(p: string = ''): string {
   return p.replace(/\D/g, '').slice(-10);
 }

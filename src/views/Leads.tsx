@@ -23,6 +23,7 @@ import {
 import { useStore } from '@/lib/store';
 import { useCall } from '@/components/CallContext';
 import { FIELDS, STAGES, SOURCES, PRIORITIES } from '@/lib/fields';
+import { isLeadOwnedByUser } from '@/lib/rbac';
 import {
   parseCsvRecords,
   matrixToRecords,
@@ -385,7 +386,7 @@ export function LeadsView() {
 
   // Caller rule: view ONLY leads explicitly assigned to the logged-in caller (never unassigned)
   const leads = isCaller
-    ? allLeads.filter((l: any) => l.owner === currentUser)
+    ? allLeads.filter((l: any) => isLeadOwnedByUser(l, state.session, state.employees || []))
     : allLeads;
 
   const bulkPreview = useMemo(() => {
@@ -1324,25 +1325,31 @@ export function LeadsView() {
                 if (assigning) return;
                 setAssigning(true);
                 try {
-                  const res = await fetch('/api/crm/leads/assign', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      leadIds: selectedLeadIds,
-                      owner: assignTargetOwner,
-                    }),
-                  });
-                  const data = await res.json().catch(() => ({}));
-                  if (!res.ok) {
-                    throw new Error(data?.error || `Assignment failed (${res.status})`);
+                  const BATCH_SIZE = 250;
+                  let totalUpdated = 0;
+                  for (let b = 0; b < selectedLeadIds.length; b += BATCH_SIZE) {
+                    const slice = selectedLeadIds.slice(b, b + BATCH_SIZE);
+                    const res = await fetch('/api/crm/leads/assign', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        leadIds: slice,
+                        owner: assignTargetOwner,
+                      }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                      throw new Error(data?.error || `Assignment failed (${res.status})`);
+                    }
+                    totalUpdated += data.updatedCount || slice.length;
                   }
                   await store.refresh();
                   setSelectedLeadIds([]);
                   setAssignConfirmOpen(false);
                   toast.success(
                     assignTargetOwner
-                      ? `Assigned ${data.updatedCount} lead(s) to ${assignTargetOwner}`
-                      : `Unassigned ${data.updatedCount} lead(s)`
+                      ? `Assigned ${totalUpdated} lead(s) to ${assignTargetOwner}`
+                      : `Unassigned ${totalUpdated} lead(s)`
                   );
                 } catch (err: any) {
                   toast.error(err?.message || 'Bulk assignment failed');
@@ -1816,7 +1823,7 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
 
   const isCaller = state.session?.role === 'Caller';
   const rawLead = (state.leads || []).find((l: any) => l.id === id);
-  const lead = isCaller && rawLead?.owner !== state.session?.name ? null : rawLead;
+  const lead = isCaller && !isLeadOwnedByUser(rawLead, state.session, state.employees || []) ? null : rawLead;
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
   const [note, setNote] = useState('');

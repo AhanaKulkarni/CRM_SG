@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { localDb } from '@/db';
 import { dbRepo } from '@/db/repo';
+import { isLeadOwnedByUser } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,7 +51,7 @@ export async function GET() {
 
   // Strict caller scoping: Callers see ONLY leads explicitly assigned to them (never unassigned or others' leads)
   const scopedLeads = isCaller
-    ? (all.leads || []).filter((l: any) => l.owner === callerName)
+    ? (all.leads || []).filter((l: any) => isLeadOwnedByUser(l, user, all.employees || []))
     : all.leads || [];
 
   const scopedCalls = (isCaller

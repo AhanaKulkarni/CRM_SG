@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
+import { isLeadOwnedByUser } from '@/lib/rbac';
 
 const VALID_COLLECTIONS: Record<string, string> = {
   leads: 'leads',
@@ -58,7 +59,8 @@ export async function PUT(
     const patch = await request.json();
     if (user.role === 'Caller' && params.collection === 'leads') {
       const existing = await dbRepo.find('leads', (l: any) => l.id === params.id);
-      if (!existing || existing.owner !== user.name) {
+      const employees = (await dbRepo.get('employees')) || [];
+      if (!existing || !isLeadOwnedByUser(existing, user, employees)) {
         return NextResponse.json(
           { error: 'Forbidden: You can only update leads assigned to you.' },
           { status: 403 }

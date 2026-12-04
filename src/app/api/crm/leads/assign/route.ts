@@ -48,20 +48,30 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Please select at least one lead to assign.' }, { status: 400 });
     }
 
-    // Validate all target owners and ensure zero duplicate leadIds across groups
+    // Validate all target owners (by name, email, or user/employee ID) and normalize to canonical name
     const employees = (await dbRepo.get('employees')) || [];
     const users = (await dbRepo.get('authorisedUsers')) || [];
-    const validNames = new Set(
-      [...employees, ...users].map((u: any) => String(u.name || '').trim()).filter(Boolean)
-    );
+    const ownerLookup = new Map<string, string>();
+    for (const u of [...employees, ...users]) {
+      const canonical = String(u?.name || '').trim();
+      if (!canonical) continue;
+      ownerLookup.set(canonical.toLowerCase(), canonical);
+      if (u?.id) ownerLookup.set(String(u.id).trim().toLowerCase(), canonical);
+      if (u?.email) ownerLookup.set(String(u.email).trim().toLowerCase(), canonical);
+    }
 
     const ownerByLeadId = new Map<string, string>();
     for (const group of allocations) {
-      if (group.owner && !validNames.has(group.owner)) {
-        return NextResponse.json(
-          { error: `Invalid assignee "${group.owner}". Select a valid caller or Unassign.` },
-          { status: 400 }
-        );
+      let resolvedOwner = group.owner;
+      if (group.owner) {
+        const canonical = ownerLookup.get(group.owner.toLowerCase());
+        if (!canonical) {
+          return NextResponse.json(
+            { error: `Invalid assignee "${group.owner}". Select a valid caller or Unassign.` },
+            { status: 400 }
+          );
+        }
+        resolvedOwner = canonical;
       }
       for (const id of group.leadIds) {
         if (ownerByLeadId.has(id)) {
@@ -70,8 +80,9 @@ export async function POST(request: Request) {
             { status: 400 }
           );
         }
-        ownerByLeadId.set(id, group.owner);
+        ownerByLeadId.set(id, resolvedOwner);
       }
+      group.owner = resolvedOwner;
     }
 
     const allLeads = (await dbRepo.get('leads')) || [];
