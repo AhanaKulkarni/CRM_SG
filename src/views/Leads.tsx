@@ -25,14 +25,21 @@ import { useCall } from '@/components/CallContext';
 import { FIELDS, STAGES, SOURCES, PRIORITIES } from '@/lib/fields';
 import {
   parseCsvRecords,
+  matrixToRecords,
   CRM_LEAD_MAPPING_FIELDS,
   autoDetectColumnMapping,
   mapRowWithMapping,
   validateLeadCandidate,
+  LeadDuplicateIndex,
   buildFailedReportCsv,
   getLeadCategory,
   type ColumnMapping,
 } from '@/lib/leadImport';
+import {
+  formatIstDateTime,
+  formatTalkDuration,
+  getConnectedTalkSeconds,
+} from '@/lib/callAnalytics';
 import {
   Card,
   CardHead,
@@ -181,14 +188,21 @@ export function LeadsView() {
   const [columnMapping, setColumnMapping] = useState<ColumnMapping>({});
   const [bulkError, setBulkError] = useState('');
   const [bulkOwner, setBulkOwner] = useState('');
+  const [bulkCategory, setBulkCategory] = useState('');
+  const [duplicateMode, setDuplicateMode] = useState<'skip' | 'update_blank'>('skip');
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
+  const [importBatchStatus, setImportBatchStatus] = useState('');
   const [importReport, setImportReport] = useState<{
     total: number;
     imported: number;
+    updated: number;
     duplicates: number;
+    crmDuplicates: number;
+    fileDuplicates: number;
     invalid: number;
     failed: number;
+    totalInDb?: number;
     failedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }>;
   } | null>(null);
 
@@ -326,19 +340,25 @@ export function LeadsView() {
 
   const bulkPreview = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
-    const accepted: any[] = [];
+    const crmIndex = new LeadDuplicateIndex(allLeads);
+    const batchIndex = new LeadDuplicateIndex([]);
     const entries = parsedRows.map((rawRow, idx) => {
       const lead = mapRowWithMapping(rawRow, columnMapping, {
         defaultOwner: isCaller ? currentUser : bulkOwner,
         isCaller,
         todayIso: today,
       });
-      const check = validateLeadCandidate(lead, allLeads, accepted);
-      if (check.status === 'ready') accepted.push(lead);
+      if (bulkCategory) {
+        lead.company = lead.company && lead.company !== 'Direct Lead' ? lead.company : bulkCategory;
+        (lead as any).category = bulkCategory;
+      }
+      const check = validateLeadCandidate(lead, crmIndex, batchIndex);
+      if (check.status === 'ready') batchIndex.add(lead);
       return {
         rowNumber: idx + 1,
         lead,
         status: check.status,
+        dupSource: check.dupSource,
         reason: check.reason || '',
       };
     });
@@ -346,9 +366,11 @@ export function LeadsView() {
       entries,
       readyCount: entries.filter((e) => e.status === 'ready').length,
       duplicateCount: entries.filter((e) => e.status === 'duplicate').length,
+      crmDupCount: entries.filter((e) => e.status === 'duplicate' && e.dupSource === 'crm').length,
+      fileDupCount: entries.filter((e) => e.status === 'duplicate' && e.dupSource === 'file').length,
       invalidCount: entries.filter((e) => e.status === 'invalid').length,
     };
-  }, [parsedRows, columnMapping, isCaller, currentUser, bulkOwner, allLeads]);
+  }, [parsedRows, columnMapping, isCaller, currentUser, bulkOwner, bulkCategory, allLeads]);
 
   const closedStatuses = ['Won', 'Lost', 'Converted', 'Not Interested', 'Do Not Call'];
   const open = leads.filter((l: any) => !closedStatuses.includes(l.status));
@@ -781,7 +803,12 @@ export function LeadsView() {
                         throw new Error('The uploaded Excel workbook contains no sheets.');
                       }
                       const firstSheet = wb.Sheets[wb.SheetNames[0]];
-                      rows = XLSX.utils.sheet_to_json<Record<string, any>>(firstSheet, { defval: '' });
+                      const matrix = XLSX.utils.sheet_to_json<any[]>(firstSheet, {
+                        header: 1,
+                        raw: false,
+                        defval: '',
+                      });
+                      rows = matrixToRecords(matrix);
                       setCsvText(`[Excel file loaded: ${file.name} — ${rows.length} rows]`);
                     } else if (lower.endsWith('.csv')) {
                       const text = await file.text();
@@ -832,6 +859,43 @@ export function LeadsView() {
             )}
           </div>
 
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="block text-xs font-semibold text-[#778196] mb-1.5">Company / Category</span>
+              <select
+                className={inputCls}
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value)}
+                data-testid="bulk-leads-category-select"
+              >
+                <option value="">Keep from file</option>
+                <option value="Brainneti">Brainneti</option>
+                <option value="StartAppGuru">StartAppGuru</option>
+                {categoryOptions
+                  .map(([cat]) => cat)
+                  .filter((cat) => !['Brainneti', 'StartAppGuru'].includes(cat))
+                  .slice(0, 15)
+                  .map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-xs font-semibold text-[#778196] mb-1.5">Duplicate Handling</span>
+              <select
+                className={inputCls}
+                value={duplicateMode}
+                onChange={(e) => setDuplicateMode(e.target.value as 'skip' | 'update_blank')}
+                data-testid="bulk-leads-dup-mode"
+              >
+                <option value="skip">Skip duplicates (Recommended)</option>
+                <option value="update_blank">Fill blank fields on CRM matches</option>
+              </select>
+            </label>
+          </div>
+
           <label className="block">
             <span className="block text-xs font-semibold text-[#778196] mb-1.5">
               Or paste CSV text {parsedRows.length > 0 && `(${parsedRows.length} rows detected${bulkFileName ? ` from ${bulkFileName}` : ''})`}
@@ -869,53 +933,64 @@ export function LeadsView() {
                 <p className="text-xs font-semibold text-[#1C2433]">Column Mapping (auto-detected)</p>
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                   <Badge tone="success">Ready: {bulkPreview.readyCount}</Badge>
-                  <Badge tone="warning">Duplicate: {bulkPreview.duplicateCount}</Badge>
+                  <Badge tone="warning">
+                    Duplicate: {bulkPreview.duplicateCount} ({bulkPreview.crmDupCount} CRM · {bulkPreview.fileDupCount} File)
+                  </Badge>
                   <Badge tone="danger">Invalid: {bulkPreview.invalidCount}</Badge>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {CRM_LEAD_MAPPING_FIELDS.slice(0, 6).map((field) => (
-                  <label key={field.key} className="block">
-                    <span className="block text-[10px] font-semibold text-[#778196] mb-1">
-                      {field.label} {field.required ? '*' : ''}
-                    </span>
-                    <select
-                      className="w-full h-8 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
-                      value={columnMapping[field.key] || ''}
-                      onChange={(e) =>
-                        setColumnMapping((prev) => ({ ...prev, [field.key]: e.target.value }))
-                      }
-                    >
-                      <option value="">-- Auto / None --</option>
-                      {bulkHeaders.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
+                {CRM_LEAD_MAPPING_FIELDS.slice(0, 6).map((field) => {
+                  const mappedHeader = columnMapping[field.key] || '';
+                  const sampleVal = mappedHeader ? String(parsedRows[0]?.[mappedHeader] ?? '').trim() : '';
+                  return (
+                    <label key={field.key} className="block">
+                      <span className="block text-[10px] font-semibold text-[#778196] mb-1">
+                        {field.label} {field.required ? '*' : ''}
+                      </span>
+                      <select
+                        className="w-full h-8 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                        value={mappedHeader}
+                        onChange={(e) =>
+                          setColumnMapping((prev) => ({ ...prev, [field.key]: e.target.value }))
+                        }
+                      >
+                        <option value="">-- Auto / None --</option>
+                        {bulkHeaders.map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                      {sampleVal && (
+                        <span className="block text-[10px] text-[#778196] truncate mt-0.5">
+                          Sample: {sampleVal}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
               </div>
 
-              <div className="max-h-40 overflow-auto rounded-lg border border-[#E1E5ED] bg-white/70">
+              <div className="max-h-44 overflow-auto rounded-lg border border-[#E1E5ED] bg-white/70">
                 <table className="w-full text-[11px] text-left">
                   <thead className="bg-[#EEF1F6] text-[#778196] sticky top-0">
                     <tr>
                       <th className="px-2 py-1.5">#</th>
                       <th className="px-2 py-1.5">Name</th>
                       <th className="px-2 py-1.5">Phone</th>
-                      <th className="px-2 py-1.5">Owner</th>
-                      <th className="px-2 py-1.5">Status</th>
+                      <th className="px-2 py-1.5">Category</th>
+                      <th className="px-2 py-1.5">Status / Reason</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E1E5ED]">
-                    {bulkPreview.entries.slice(0, 10).map((item) => (
+                    {bulkPreview.entries.slice(0, 15).map((item) => (
                       <tr key={item.rowNumber}>
                         <td className="px-2 py-1 text-[#778196]">{item.rowNumber}</td>
                         <td className="px-2 py-1 font-medium text-[#1C2433] truncate max-w-[110px]">{item.lead.name || '—'}</td>
                         <td className="px-2 py-1 tabular-nums text-[#1C2433]">{item.lead.phone || '—'}</td>
-                        <td className="px-2 py-1 text-[#778196] truncate max-w-[85px]">{item.lead.owner || 'Unassigned'}</td>
+                        <td className="px-2 py-1 text-[#778196] truncate max-w-[90px]">{getLeadCategory(item.lead)}</td>
                         <td className="px-2 py-1">
                           <span
                             className={
@@ -927,16 +1002,20 @@ export function LeadsView() {
                             }
                             title={item.reason}
                           >
-                            {item.status === 'ready' ? 'Ready' : item.status === 'duplicate' ? 'Duplicate' : 'Invalid'}
+                            {item.status === 'ready'
+                              ? 'Ready'
+                              : item.status === 'duplicate'
+                              ? `Dup (${item.dupSource === 'file' ? 'File' : 'CRM'})`
+                              : item.reason || 'Invalid'}
                           </span>
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                {bulkPreview.entries.length > 10 && (
+                {bulkPreview.entries.length > 15 && (
                   <p className="text-[10px] text-[#778196] px-2 py-1 bg-[#EEF1F6]/60">
-                    Showing first 10 of {bulkPreview.entries.length} rows
+                    Showing first 15 of {bulkPreview.entries.length} rows
                   </p>
                 )}
               </div>
@@ -946,7 +1025,7 @@ export function LeadsView() {
           {importing && (
             <div className="space-y-1.5">
               <div className="flex justify-between text-[11px] text-[#778196]">
-                <span>Importing leads to CRM database…</span>
+                <span>{importBatchStatus || 'Importing leads to CRM database…'}</span>
                 <span>{importProgress}%</span>
               </div>
               <div className="h-2 rounded-full bg-[#E1E5ED] overflow-hidden">
@@ -961,7 +1040,11 @@ export function LeadsView() {
           {importReport && (
             <div className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 space-y-2 text-xs" data-testid="bulk-leads-report">
               <p className="font-semibold text-[#1C2433]">
-                Import Complete — {importReport.imported} imported, {importReport.duplicates} duplicate, {importReport.invalid} invalid, {importReport.failed} failed
+                Import Reconciliation — {importReport.imported} imported
+                {importReport.updated > 0 ? `, ${importReport.updated} updated` : ''},{' '}
+                {importReport.duplicates} duplicate ({importReport.crmDuplicates} CRM · {importReport.fileDuplicates} file),{' '}
+                {importReport.invalid} invalid, {importReport.failed} failed
+                {importReport.totalInDb !== undefined ? ` · Total in CRM: ${importReport.totalInDb}` : ''}
               </p>
               {importReport.failedRows.length > 0 && (
                 <button
@@ -1011,47 +1094,95 @@ export function LeadsView() {
                 }
 
                 setImporting(true);
-                setImportProgress(25);
+                setImportProgress(5);
+                setImportBatchStatus('Preparing batches…');
                 setBulkError('');
 
-                try {
-                  const mappedPayload = rowsToImport.map((rawRow, idx) => ({
-                    rowNumber: idx + 1,
-                    lead: mapRowWithMapping(rawRow, columnMapping, {
-                      defaultOwner: isCaller ? currentUser : bulkOwner,
-                      isCaller,
-                      todayIso,
-                    }),
-                  }));
+                const BATCH_SIZE = 200;
+                const totalBatches = Math.ceil(rowsToImport.length / BATCH_SIZE);
+                let totalImported = 0;
+                let totalUpdated = 0;
+                let totalCrmDups = 0;
+                let totalFileDups = 0;
+                let totalInvalid = 0;
+                let totalFailed = 0;
+                let lastTotalInDb: number | undefined;
+                const allFailedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }> = [];
 
-                  setImportProgress(60);
-                  const res = await fetch('/api/crm/leads/bulk', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      rows: mappedPayload,
-                      defaultOwner: isCaller ? currentUser : bulkOwner,
-                    }),
-                  });
-                  const data = await res.json().catch(() => ({}));
-                  if (!res.ok) {
-                    throw new Error(data?.error || `Bulk import failed (${res.status})`);
+                try {
+                  for (let b = 0; b < totalBatches; b++) {
+                    const start = b * BATCH_SIZE;
+                    const slice = rowsToImport.slice(start, start + BATCH_SIZE);
+                    setImportBatchStatus(`Uploading batch ${b + 1} of ${totalBatches} (${start + slice.length}/${rowsToImport.length} rows)…`);
+                    setImportProgress(Math.round(((b + 0.5) / totalBatches) * 95));
+
+                    const mappedPayload = slice.map((rawRow, idx) => {
+                      const lead = mapRowWithMapping(rawRow, columnMapping, {
+                        defaultOwner: isCaller ? currentUser : bulkOwner,
+                        isCaller,
+                        todayIso,
+                      });
+                      if (bulkCategory) {
+                        lead.company = lead.company && lead.company !== 'Direct Lead' ? lead.company : bulkCategory;
+                        (lead as any).category = bulkCategory;
+                      }
+                      return { rowNumber: start + idx + 1, lead };
+                    });
+
+                    try {
+                      const res = await fetch('/api/crm/leads/bulk', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          rows: mappedPayload,
+                          defaultOwner: isCaller ? currentUser : bulkOwner,
+                          defaultCategory: bulkCategory,
+                          duplicateMode,
+                        }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) {
+                        throw new Error(data?.error || `Batch ${b + 1} failed (${res.status})`);
+                      }
+                      totalImported += data.imported || 0;
+                      totalUpdated += data.updated || 0;
+                      totalCrmDups += data.crmDuplicates || 0;
+                      totalFileDups += data.fileDuplicates || 0;
+                      totalInvalid += data.invalid || 0;
+                      if (typeof data.totalInDb === 'number') lastTotalInDb = data.totalInDb;
+                      if (Array.isArray(data.failedRows)) allFailedRows.push(...data.failedRows);
+                    } catch (batchErr: any) {
+                      totalFailed += mappedPayload.length;
+                      for (const item of mappedPayload) {
+                        allFailedRows.push({
+                          rowNumber: item.rowNumber,
+                          status: 'Batch Failed',
+                          reason: batchErr?.message || 'Network/server batch failure',
+                          lead: item.lead,
+                        });
+                      }
+                    }
                   }
 
                   setImportProgress(100);
+                  setImportBatchStatus('Finalizing…');
                   await store.refresh();
 
                   setImportReport({
-                    total: data.total || rowsToImport.length,
-                    imported: data.imported || 0,
-                    duplicates: data.duplicates || 0,
-                    invalid: data.invalid || 0,
-                    failed: data.failed || 0,
-                    failedRows: data.failedRows || [],
+                    total: rowsToImport.length,
+                    imported: totalImported,
+                    updated: totalUpdated,
+                    duplicates: totalCrmDups + totalFileDups,
+                    crmDuplicates: totalCrmDups,
+                    fileDuplicates: totalFileDups,
+                    invalid: totalInvalid,
+                    failed: totalFailed,
+                    totalInDb: lastTotalInDb,
+                    failedRows: allFailedRows,
                   });
 
-                  toast.success(`Imported ${data.imported || 0} lead(s)`, {
-                    description: `${data.duplicates || 0} duplicate · ${data.invalid || 0} invalid`,
+                  toast.success(`Imported ${totalImported} lead(s)`, {
+                    description: `${totalCrmDups + totalFileDups} duplicate · ${totalInvalid} invalid · ${totalFailed} failed`,
                   });
                 } catch (err: any) {
                   const msg = err?.message || 'Bulk import failed';
@@ -1059,6 +1190,7 @@ export function LeadsView() {
                   toast.error(msg);
                 } finally {
                   setImporting(false);
+                  setImportBatchStatus('');
                 }
               }}
             >
@@ -1449,12 +1581,20 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
 
   const notes = (state.notes || []).filter((n: any) => n.related === lead.name || n.related === lead.company);
   const leadPhone10 = String(lead.phone || '').replace(/\D/g, '').slice(-10);
-  const calls = (state.calls || []).filter((c: any) => {
-    if (c.leadId && c.leadId === lead.id) return true;
-    const cPhone10 = String(c.phone || '').replace(/\D/g, '').slice(-10);
-    if (leadPhone10 && cPhone10 && leadPhone10 === cPhone10) return true;
-    return c.contact && c.contact === lead.name;
-  });
+  const currentUserName = state.session?.name;
+  const calls = (state.calls || [])
+    .filter((c: any) => {
+      if (isCaller && c.employeeId !== state.session?.id && c.agent !== currentUserName) return false;
+      if (c.leadId && c.leadId === lead.id) return true;
+      const cPhone10 = String(c.phone || '').replace(/\D/g, '').slice(-10);
+      if (leadPhone10 && cPhone10 && leadPhone10 === cPhone10) return true;
+      return c.contact && c.contact === lead.name;
+    })
+    .sort((a: any, b: any) =>
+      String(a.startTime || a.timestamp || a.createdAt || a.date || '').localeCompare(
+        String(b.startTime || b.timestamp || b.createdAt || b.date || '')
+      )
+    );
 
   const callStats = {
     total: calls.length,
@@ -1680,41 +1820,52 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
               <p className="text-xs text-[#778196]">No call attempts recorded for this lead yet.</p>
             ) : (
               <div className="space-y-2">
-                {calls.map((c: any) => (
-                  <div key={c.id} className="p-3 rounded-xl neu-surface flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-[#1C2433]">{c.agent || 'Caller'}</span>
-                        <Badge>{c.technicalResult || 'Initiated'}</Badge>
-                        {c.disposition && <Badge tone="neutral">{c.disposition}</Badge>}
+                {calls.map((c: any, idx: number) => {
+                  const talkSec = getConnectedTalkSeconds(c);
+                  return (
+                    <div key={c.id || c.providerCallId || idx} className="p-3 rounded-xl neu-surface flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-brand">Call {idx + 1}</span>
+                          <span className="font-semibold text-[#1C2433]">{c.agent || 'Caller'}</span>
+                          <Badge>{c.technicalResult || 'Initiated'}</Badge>
+                          {c.disposition && <Badge tone="neutral">{c.disposition}</Badge>}
+                        </div>
+                        <p className="text-[#778196]">
+                          Start: {formatIstDateTime(c.startTime || c.timestamp || c.date)}
+                          {c.answeredTime ? ` · Answered: ${formatIstDateTime(c.answeredTime)}` : ''}
+                          {c.endTime ? ` · End: ${formatIstDateTime(c.endTime)}` : ''}
+                        </p>
+                        <p className="text-[#778196]">
+                          {c.callerId ? `Plivo: ${c.callerId} · ` : ''}
+                          Talk-time: <span className="font-semibold text-[#1C2433]">{formatTalkDuration(talkSec)}</span>
+                          {c.providerCallId ? ` · UUID: ${String(c.providerCallId).slice(0, 12)}…` : ''}
+                        </p>
                       </div>
-                      <p className="text-[#778196]">
-                        {fmtDate(c.date)}
-                        {c.startTime ? ` · ${new Date(c.startTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
-                        {c.callerId ? ` · Plivo: ${c.callerId}` : ''}
-                        {` · Duration: ${Math.floor((c.duration || 0) / 60)}m ${(c.duration || 0) % 60}s`}
-                      </p>
+                      {c.recordingUrl ? (
+                        <div className="flex items-center gap-1.5">
+                          <audio src={c.recordingUrl} controls className="h-7 w-40" />
+                          <a
+                            href={`${c.recordingUrl}?download=1`}
+                            title="Download private recording"
+                            className="text-[#778196] hover:text-brand p-1 rounded"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-[#778196]">
+                          {(c.recordingStatus === 'pending' || c.recordingStatus === 'Processing') &&
+                          c.technicalResult === 'Answered/Connected'
+                            ? 'Recording processing…'
+                            : c.recordingStatus === 'Failed'
+                            ? 'Recording failed'
+                            : 'Recording not available'}
+                        </span>
+                      )}
                     </div>
-                    {c.recordingUrl ? (
-                      <div className="flex items-center gap-1.5">
-                        <audio src={c.recordingUrl} controls className="h-7 w-40" />
-                        <a
-                          href={`${c.recordingUrl}?download=1`}
-                          title="Download private recording"
-                          className="text-[#778196] hover:text-brand p-1 rounded"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
-                    ) : (
-                      <span className="text-[11px] text-[#778196]">
-                        {c.recordingStatus === 'pending' && c.technicalResult === 'Answered/Connected'
-                          ? 'Recording processing…'
-                          : 'No recording'}
-                      </span>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

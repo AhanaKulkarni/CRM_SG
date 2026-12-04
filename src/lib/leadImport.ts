@@ -4,14 +4,21 @@ import { SOURCES, PRIORITIES } from './fields';
  * Full RFC-4180 CSV parser supporting multi-line quoted descriptions and escaped quotes.
  */
 export function parseCsvRecords(text: string): Record<string, string>[] {
+  const cleanText = text.replace(/^\uFEFF/, '');
+  const firstLine = cleanText.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const semiCount = (firstLine.match(/;/g) || []).length;
+  const tabCount = (firstLine.match(/\t/g) || []).length;
+  const delimiter = tabCount > commaCount && tabCount >= semiCount ? '\t' : semiCount > commaCount ? ';' : ',';
+
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
 
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    const next = text[i + 1];
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
+    const next = cleanText[i + 1];
 
     if (inQuotes) {
       if (ch === '"' && next === '"') {
@@ -25,7 +32,7 @@ export function parseCsvRecords(text: string): Record<string, string>[] {
     } else {
       if (ch === '"') {
         inQuotes = true;
-      } else if (ch === ',') {
+      } else if (ch === delimiter) {
         row.push(field.trim());
         field = '';
       } else if (ch === '\r' && next === '\n') {
@@ -50,15 +57,72 @@ export function parseCsvRecords(text: string): Record<string, string>[] {
     if (row.some((c) => c !== '')) rows.push(row);
   }
 
-  if (rows.length < 2) return [];
-  const headers = rows[0].map((h) => h.trim());
-  return rows.slice(1).map((vals) => {
-    const obj: Record<string, string> = {};
-    headers.forEach((h, idx) => {
-      if (h) obj[h] = (vals[idx] ?? '').trim();
-    });
-    return obj;
+  return matrixToRecords(rows);
+}
+
+/**
+ * Converts a 2D cell matrix (from Excel or CSV) into keyed records,
+ * automatically skipping leading title/blank rows to find the real header row.
+ */
+export function matrixToRecords(rows: any[][]): Record<string, string>[] {
+  if (!rows || rows.length < 2) return [];
+
+  const headerHints = [
+    'name',
+    'phone',
+    'mobile',
+    'contact',
+    'email',
+    'company',
+    'category',
+    'city',
+    'source',
+    'status',
+  ];
+
+  let headerIdx = 0;
+  let bestScore = -1;
+  const scanLimit = Math.min(10, rows.length - 1);
+  for (let r = 0; r < scanLimit; r++) {
+    const cells = (rows[r] || []).map((c) => String(c ?? '').replace(/\s+/g, ' ').trim());
+    const nonEmpty = cells.filter(Boolean);
+    if (nonEmpty.length < 2) continue;
+    const hintHits = nonEmpty.filter((c) =>
+      headerHints.some((h) => c.toLowerCase().includes(h))
+    ).length;
+    const score = hintHits * 10 + nonEmpty.length;
+    if (score > bestScore) {
+      bestScore = score;
+      headerIdx = r;
+    }
+  }
+
+  const rawHeaders = (rows[headerIdx] || []).map((h, i) => {
+    const clean = String(h ?? '').replace(/\s+/g, ' ').trim();
+    return clean || `Column_${i + 1}`;
   });
+
+  // Ensure unique header names if spreadsheet has duplicate column headers
+  const seen = new Map<string, number>();
+  const headers = rawHeaders.map((h) => {
+    const count = seen.get(h) || 0;
+    seen.set(h, count + 1);
+    return count === 0 ? h : `${h}_${count + 1}`;
+  });
+
+  const out: Record<string, string>[] = [];
+  for (let r = headerIdx + 1; r < rows.length; r++) {
+    const vals = rows[r] || [];
+    const obj: Record<string, string> = {};
+    let hasValue = false;
+    headers.forEach((h, idx) => {
+      const val = String(vals[idx] ?? '').trim();
+      if (val !== '') hasValue = true;
+      obj[h] = val;
+    });
+    if (hasValue) out.push(obj);
+  }
+  return out;
 }
 
 export function normalizeLeadPhone(raw: string | number = '', countryCode: string | number = '91'): string {
@@ -180,16 +244,30 @@ export const CRM_LEAD_MAPPING_FIELDS: Array<{
   required?: boolean;
   aliases: string[];
 }> = [
-  { key: 'name', label: 'Name', required: true, aliases: ['full name', 'name', 'founder name', 'contact name', 'company name'] },
-  { key: 'phone', label: 'Phone', required: true, aliases: ['mobile number', 'phone', 'mobile', 'contact number', 'phone number', 'tel'] },
-  { key: 'company', label: 'Company', aliases: ['company name', 'company', 'organization', 'startup name', 'business'] },
-  { key: 'email', label: 'Email', aliases: ['email', 'work email', 'email address', 'e-mail'] },
-  { key: 'city', label: 'City', aliases: ['city', 'location', 'state', 'region'] },
-  { key: 'source', label: 'Source', aliases: ['source', 'lead source', 'channel'] },
+  {
+    key: 'name',
+    label: 'Full Name',
+    required: true,
+    aliases: ['full name', 'name', 'lead name', 'founder name', 'contact name', 'client name', 'customer name', 'person name'],
+  },
+  {
+    key: 'phone',
+    label: 'Phone Number',
+    required: true,
+    aliases: ['mobile number', 'mobile no', 'phone number', 'phone no', 'contact number', 'contact no', 'mobile', 'phone', 'telephone', 'whatsapp', 'whatsapp number', 'cell', 'primary phone'],
+  },
+  {
+    key: 'company',
+    label: 'Company / Category',
+    aliases: ['company name', 'company', 'category', 'organization', 'organisation', 'startup name', 'business name', 'firm', 'brand'],
+  },
+  { key: 'email', label: 'Email', aliases: ['email', 'work email', 'email address', 'e-mail', 'mail'] },
+  { key: 'city', label: 'City', aliases: ['city', 'location', 'state', 'region', 'town'] },
+  { key: 'source', label: 'Source', aliases: ['source', 'lead source', 'channel', 'campaign'] },
   { key: 'priority', label: 'Priority', aliases: ['priority', 'urgency'] },
-  { key: 'value', label: 'Deal Value', aliases: ['value', 'deal value', 'seeking amout', 'seeking amount', 'amount'] },
+  { key: 'value', label: 'Deal Value', aliases: ['value', 'deal value', 'seeking amout', 'seeking amount', 'amount', 'budget'] },
   { key: 'owner', label: 'Assigned Caller', aliases: ['owner', 'assigned to', 'assigned caller', 'caller', 'agent'] },
-  { key: 'notes', label: 'Notes', aliases: ['notes', 'description', 'tagline', 'comments'] },
+  { key: 'notes', label: 'Notes', aliases: ['notes', 'description', 'tagline', 'comments', 'remarks'] },
 ];
 
 export type ColumnMapping = Partial<Record<LeadMappingFieldKey, string>>;
@@ -197,19 +275,37 @@ export type ColumnMapping = Partial<Record<LeadMappingFieldKey, string>>;
 export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
   const mapping: ColumnMapping = {};
   const cleanHeaders = headers.map((h) => h.trim()).filter(Boolean);
+  const usedHeaders = new Set<string>();
+
+  // Pass 1: exact normalized match
   for (const field of CRM_LEAD_MAPPING_FIELDS) {
     for (const alias of field.aliases) {
-      const exact = cleanHeaders.find((h) => h.toLowerCase() === alias);
+      const exact = cleanHeaders.find(
+        (h) => !usedHeaders.has(h) && h.toLowerCase().replace(/[_-]+/g, ' ').trim() === alias
+      );
       if (exact) {
         mapping[field.key] = exact;
+        usedHeaders.add(exact);
         break;
       }
     }
-    if (!mapping[field.key]) {
-      const partial = cleanHeaders.find((h) =>
-        field.aliases.some((alias) => h.toLowerCase().includes(alias))
-      );
-      if (partial) mapping[field.key] = partial;
+  }
+
+  // Pass 2: token / word-boundary match (never match substrings like "hotel" -> "tel")
+  for (const field of CRM_LEAD_MAPPING_FIELDS) {
+    if (mapping[field.key]) continue;
+    const partial = cleanHeaders.find((h) => {
+      if (usedHeaders.has(h)) return false;
+      const norm = h.toLowerCase().replace(/[_-]+/g, ' ').trim();
+      const tokens = norm.split(/\s+/);
+      return field.aliases.some((alias) => {
+        if (alias.includes(' ')) return norm.includes(alias);
+        return tokens.includes(alias);
+      });
+    });
+    if (partial) {
+      mapping[field.key] = partial;
+      usedHeaders.add(partial);
     }
   }
   return mapping;
@@ -261,49 +357,98 @@ export function mapRowWithMapping(
   };
 }
 
+export function normalizePhoneKey(phone: string = ''): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 7) return '';
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+export class LeadDuplicateIndex {
+  private byPhone = new Map<string, any>();
+  private byEmail = new Map<string, any>();
+  private byNameCompany = new Map<string, any>();
+
+  constructor(leads: any[] = []) {
+    for (const l of leads) this.add(l);
+  }
+
+  add(lead: any) {
+    const p = normalizePhoneKey(lead?.phone);
+    if (p && !this.byPhone.has(p)) this.byPhone.set(p, lead);
+    const e = String(lead?.email || '').trim().toLowerCase();
+    if (e && !this.byEmail.has(e)) this.byEmail.set(e, lead);
+    const n = String(lead?.name || '').trim().toLowerCase();
+    const c = String(lead?.company || '').trim().toLowerCase();
+    if (n && c && n !== 'direct lead' && c !== 'direct lead' && !p && !e) {
+      const key = `${n}|${c}`;
+      if (!this.byNameCompany.has(key)) this.byNameCompany.set(key, lead);
+    }
+  }
+
+  findMatch(lead: any): { matched: any; by: 'phone' | 'email' | 'name_company' } | null {
+    const p = normalizePhoneKey(lead?.phone);
+    if (p && this.byPhone.has(p)) return { matched: this.byPhone.get(p), by: 'phone' };
+    const e = String(lead?.email || '').trim().toLowerCase();
+    if (e && this.byEmail.has(e)) return { matched: this.byEmail.get(e), by: 'email' };
+    const n = String(lead?.name || '').trim().toLowerCase();
+    const c = String(lead?.company || '').trim().toLowerCase();
+    if (!p && !e && n && c && n !== 'direct lead' && c !== 'direct lead') {
+      const key = `${n}|${c}`;
+      if (this.byNameCompany.has(key)) return { matched: this.byNameCompany.get(key), by: 'name_company' };
+    }
+    return null;
+  }
+}
+
 export function isDuplicateLeadRecord(lead: any, existingList: any[]): boolean {
-  const cleanPhone = String(lead.phone || '').replace(/\D/g, '').slice(-10);
-  const cleanEmail = String(lead.email || '').trim().toLowerCase();
-  const cleanName = String(lead.name || '').trim().toLowerCase();
-  const cleanCompany = String(lead.company || '').trim().toLowerCase();
-
-  return existingList.some((existing) => {
-    const exPhone = String(existing.phone || '').replace(/\D/g, '').slice(-10);
-    const exEmail = String(existing.email || '').trim().toLowerCase();
-    const exName = String(existing.name || '').trim().toLowerCase();
-    const exCompany = String(existing.company || '').trim().toLowerCase();
-
-    if (cleanPhone && exPhone && cleanPhone === exPhone) return true;
-    if (cleanEmail && exEmail && cleanEmail === exEmail) return true;
-    if (cleanName && cleanCompany && exName === cleanName && exCompany === cleanCompany) return true;
-    return false;
-  });
+  return Boolean(new LeadDuplicateIndex(existingList).findMatch(lead));
 }
 
 export function validateLeadCandidate(
   candidate: any,
-  existingLeads: any[],
-  batchLeads: any[] = []
-): { status: 'ready' | 'duplicate' | 'invalid'; reason?: string } {
+  existingLeadsOrIndex: any[] | LeadDuplicateIndex,
+  batchLeadsOrIndex: any[] | LeadDuplicateIndex = []
+): { status: 'ready' | 'duplicate' | 'invalid'; dupSource?: 'crm' | 'file'; reason?: string } {
   const name = String(candidate.name || '').trim();
   const phoneDigits = String(candidate.phone || '').replace(/\D/g, '');
   const email = String(candidate.email || '').trim();
 
-  if (!name) {
-    return { status: 'invalid', reason: 'Missing required Name' };
+  if (!name || name.toLowerCase() === 'direct lead') {
+    return { status: 'invalid', reason: 'Missing required Full Name' };
   }
-  if (!phoneDigits || phoneDigits.length < 7) {
-    return { status: 'invalid', reason: 'Missing or invalid Phone number (need at least 7 digits)' };
+  if (!phoneDigits || phoneDigits.length < 7 || phoneDigits.length > 15) {
+    return { status: 'invalid', reason: 'Missing or invalid Phone Number (7–15 digits required)' };
   }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { status: 'invalid', reason: 'Invalid Email format' };
+    return { status: 'invalid', reason: `Invalid Email format (${email})` };
   }
-  if (isDuplicateLeadRecord(candidate, existingLeads)) {
-    return { status: 'duplicate', reason: 'Already exists in CRM (matching phone, email, or name+company)' };
+
+  const crmIdx =
+    existingLeadsOrIndex instanceof LeadDuplicateIndex
+      ? existingLeadsOrIndex
+      : new LeadDuplicateIndex(existingLeadsOrIndex);
+  const crmMatch = crmIdx.findMatch(candidate);
+  if (crmMatch) {
+    return {
+      status: 'duplicate',
+      dupSource: 'crm',
+      reason: `Already exists in CRM (matching ${crmMatch.by === 'phone' ? 'phone' : crmMatch.by === 'email' ? 'email' : 'name+company'}: ${crmMatch.matched?.name || ''})`,
+    };
   }
-  if (isDuplicateLeadRecord(candidate, batchLeads)) {
-    return { status: 'duplicate', reason: 'Duplicate row within uploaded file' };
+
+  const batchIdx =
+    batchLeadsOrIndex instanceof LeadDuplicateIndex
+      ? batchLeadsOrIndex
+      : new LeadDuplicateIndex(batchLeadsOrIndex);
+  const fileMatch = batchIdx.findMatch(candidate);
+  if (fileMatch) {
+    return {
+      status: 'duplicate',
+      dupSource: 'file',
+      reason: `Duplicate within uploaded file (matching ${fileMatch.by === 'phone' ? 'phone' : fileMatch.by === 'email' ? 'email' : 'name+company'})`,
+    };
   }
+
   return { status: 'ready' };
 }
 

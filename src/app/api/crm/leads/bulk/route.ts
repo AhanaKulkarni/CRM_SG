@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { localDb } from '@/db';
-import { validateLeadCandidate } from '@/lib/leadImport';
+import { LeadDuplicateIndex, validateLeadCandidate } from '@/lib/leadImport';
 
 export async function POST(request: Request) {
   const user = await getSessionUser();
@@ -13,6 +13,9 @@ export async function POST(request: Request) {
     const body = await request.json();
     const rows = Array.isArray(body?.rows) ? body.rows : [];
     const defaultOwner = typeof body?.defaultOwner === 'string' ? body.defaultOwner.trim() : '';
+    const defaultCategory = typeof body?.defaultCategory === 'string' ? body.defaultCategory.trim() : '';
+    const duplicateMode: 'skip' | 'update_blank' =
+      body?.duplicateMode === 'update_blank' ? 'update_blank' : 'skip';
 
     if (rows.length === 0) {
       return NextResponse.json({ error: 'No lead rows provided for import.' }, { status: 400 });
@@ -20,11 +23,15 @@ export async function POST(request: Request) {
 
     const isCaller = user.role === 'Caller';
     const existingLeads = localDb.get('leads') || [];
+    const crmIndex = new LeadDuplicateIndex(existingLeads);
+    const batchIndex = new LeadDuplicateIndex([]);
     const acceptedBatch: any[] = [];
     const failedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }> = [];
 
-    let duplicates = 0;
+    let crmDuplicates = 0;
+    let fileDuplicates = 0;
     let invalid = 0;
+    let updated = 0;
 
     for (let i = 0; i < rows.length; i++) {
       const entry = rows[i] || {};
@@ -32,10 +39,12 @@ export async function POST(request: Request) {
       const rawLead = entry.lead || entry;
 
       const owner = isCaller ? user.name : String(rawLead.owner || defaultOwner || '').trim();
+      const category = String(rawLead.category || defaultCategory || '').trim();
       const candidate = {
         ...rawLead,
         name: String(rawLead.name || '').trim(),
-        company: String(rawLead.company || 'Direct Lead').trim() || 'Direct Lead',
+        company: String(rawLead.company || category || 'Direct Lead').trim() || 'Direct Lead',
+        ...(category ? { category } : {}),
         email: String(rawLead.email || '').trim(),
         phone: String(rawLead.phone || '').trim(),
         city: String(rawLead.city || '').trim(),
@@ -48,12 +57,32 @@ export async function POST(request: Request) {
         created: String(rawLead.created || new Date().toISOString().slice(0, 10)),
       };
 
-      const check = validateLeadCandidate(candidate, existingLeads, acceptedBatch);
+      const check = validateLeadCandidate(candidate, crmIndex, batchIndex);
       if (check.status === 'duplicate') {
-        duplicates++;
+        if (check.dupSource === 'crm' && duplicateMode === 'update_blank') {
+          const match = crmIndex.findMatch(candidate);
+          if (match?.matched?.id) {
+            const ex = match.matched;
+            const patch: Record<string, any> = {};
+            if (!ex.email && candidate.email) patch.email = candidate.email;
+            if (!ex.city && candidate.city) patch.city = candidate.city;
+            if ((!ex.company || ex.company === 'Direct Lead') && candidate.company !== 'Direct Lead') {
+              patch.company = candidate.company;
+            }
+            if (!ex.category && category) patch.category = category;
+            if (!ex.notes && candidate.notes) patch.notes = candidate.notes;
+            if (Object.keys(patch).length > 0) {
+              localDb.update('leads', ex.id, patch);
+              updated++;
+              continue;
+            }
+          }
+        }
+        if (check.dupSource === 'file') fileDuplicates++;
+        else crmDuplicates++;
         failedRows.push({
           rowNumber,
-          status: 'Duplicate',
+          status: check.dupSource === 'file' ? 'File Duplicate' : 'CRM Duplicate',
           reason: check.reason || 'Duplicate lead',
           lead: candidate,
         });
@@ -71,15 +100,17 @@ export async function POST(request: Request) {
       }
 
       acceptedBatch.push(candidate);
+      batchIndex.add(candidate);
     }
 
     const createdItems = acceptedBatch.length > 0 ? localDb.insertMany('leads', acceptedBatch) : [];
+    const totalInDb = (localDb.get('leads') || []).length;
 
-    if (createdItems.length > 0) {
+    if (createdItems.length > 0 || updated > 0) {
       localDb.insert('activityLogs', {
         who: user.name,
-        what: `bulk imported ${createdItems.length} lead(s)`,
-        target: `${createdItems.length} imported · ${duplicates} duplicate · ${invalid} invalid`,
+        what: `bulk imported ${createdItems.length} lead(s)${updated > 0 ? ` & updated ${updated}` : ''}`,
+        target: `${createdItems.length} imported · ${crmDuplicates + fileDuplicates} duplicate · ${invalid} invalid`,
         type: 'leads',
         time: new Date().toISOString(),
       });
@@ -89,9 +120,13 @@ export async function POST(request: Request) {
       success: true,
       total: rows.length,
       imported: createdItems.length,
-      duplicates,
+      updated,
+      duplicates: crmDuplicates + fileDuplicates,
+      crmDuplicates,
+      fileDuplicates,
       invalid,
       failed: 0,
+      totalInDb,
       items: createdItems,
       failedRows,
     });
