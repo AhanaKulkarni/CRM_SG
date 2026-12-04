@@ -54,14 +54,21 @@ export async function GET() {
     ? (all.leads || []).filter((l: any) => isLeadOwnedByUser(l, user, all.employees || []))
     : all.leads || [];
 
+  const userDisplayById = new Map<string, string>();
+  for (const u of [...(all.authorisedUsers || []), ...(all.employees || [])]) {
+    if (u?.id && u?.name) userDisplayById.set(u.id, u.name);
+  }
+
   const scopedCalls = (isCaller
     ? (all.callLogs || []).filter((c: any) => c.employeeId === user.id || c.agent === callerName)
     : all.callLogs || []
   ).map((c: any) => {
     // Never expose raw providerRecordingUrl to client; always route through authenticated /api/plivo/recordings/[id]
     const { providerRecordingUrl, ...rest } = c;
+    const resolvedAgent = (c.employeeId && userDisplayById.get(c.employeeId)) || c.agent;
     return {
       ...rest,
+      agent: resolvedAgent,
       recordingUrl: providerRecordingUrl ? `/api/plivo/recordings/${c.id}` : c.recordingUrl || '',
     };
   });

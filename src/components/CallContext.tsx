@@ -1252,11 +1252,30 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                       onChange={(e) => setCallerId(e.target.value)}
                       className="w-full h-9 rounded-xl neu-inset px-3 text-xs text-[#1C2433] outline-none"
                     >
-                      {allowedCallerIds.map((num) => (
-                        <option key={num} value={num}>
-                          Caller ID: {num}
-                        </option>
-                      ))}
+                      {allowedCallerIds.map((num) => {
+                        const digits = num.replace(/\D/g, '').slice(-10);
+                        const empMatch = (store.state.employees || []).find((e: any) => {
+                          const em = String(e?.email || '').toLowerCase();
+                          if (digits === '2269857438') return em.startsWith('caller1@');
+                          if (digits === '2269874466') return em.startsWith('caller2@');
+                          if (digits === '2269854754') return em.startsWith('caller3@');
+                          return false;
+                        });
+                        const label = empMatch?.name
+                          ? `${num} — ${empMatch.name}`
+                          : digits === '2269857438'
+                          ? `${num} — Caller 1`
+                          : digits === '2269874466'
+                          ? `${num} — Caller 2`
+                          : digits === '2269854754'
+                          ? `${num} — Caller 3`
+                          : num;
+                        return (
+                          <option key={num} value={num}>
+                            {label}
+                          </option>
+                        );
+                      })}
                     </select>
                   )}
 

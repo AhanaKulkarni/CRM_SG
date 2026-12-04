@@ -460,7 +460,11 @@ export function TelecallingView() {
   const currentUser = state.session?.name;
 
   const istToday = toIstDateKey(new Date());
-  const allCalls = state.calls || [];
+  const allCalls = [...(state.calls || [])].sort((a: any, b: any) => {
+    const tA = Date.parse(a.startTime || a.timestamp || a.createdAt || a.date || '') || 0;
+    const tB = Date.parse(b.startTime || b.timestamp || b.createdAt || b.date || '') || 0;
+    return tB - tA;
+  });
   const calls = isCaller
     ? allCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUser)
     : allCalls;
@@ -742,7 +746,16 @@ export function TelecallingView() {
                   <p className="text-[#1C2433]">{fmtDate(c.date)}</p>
                   {c.startTime && (
                     <p className="text-[11px] text-[#778196]">
-                      {new Date(c.startTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                      {new Date(c.startTime).toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        timeZone: 'Asia/Kolkata',
+                      })} IST
+                    </p>
+                  )}
+                  {c.providerCallId && (
+                    <p className="text-[10px] font-mono text-[#94A3B8] truncate max-w-[110px]" title={c.providerCallId}>
+                      {c.providerCallId.slice(0, 12)}…
                     </p>
                   )}
                 </div>

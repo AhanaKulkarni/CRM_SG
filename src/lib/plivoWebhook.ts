@@ -164,7 +164,7 @@ export async function upsertPlivoCallRecord(opts: {
   const users = (await dbRepo.get('authorisedUsers')) || [];
   const employees = (await dbRepo.get('employees')) || [];
   const hint = (opts.agentHint || opts.from || '').replace(/^sip:/i, '').split('@')[0];
-  const cleanHint = hint.replace(/^aetherx_/, '').toLowerCase();
+  const cleanHint = hint.replace(/^aetherx_/, '').replace(/_[A-Z0-9]{10,}$/i, '').toLowerCase();
 
   const matchedUser = users.find(
     (u: any) =>
@@ -187,13 +187,22 @@ export async function upsertPlivoCallRecord(opts: {
       ? `/api/plivo/recordings/${existing.id}`
       : existing.recordingUrl;
 
+    const NON_TERMINAL = new Set(['Initiated', 'Ringing', '']);
+    const incomingStatus = opts.technicalResult || '';
+    const existingStatus = existing.technicalResult || '';
+    const nextStatus =
+      !incomingStatus || (NON_TERMINAL.has(incomingStatus) && !NON_TERMINAL.has(existingStatus))
+        ? existingStatus
+        : incomingStatus;
+
     return await dbRepo.update('callLogs', existing.id, {
       bLegCallUuid: opts.bLegCallUuid || existing.bLegCallUuid || '',
       leadId: existing.leadId || matchedLead?.id || opts.leadIdHint || '',
       customerId: existing.customerId || matchedCustomer?.id || opts.customerIdHint || '',
       employeeId: existing.employeeId || employeeId,
+      agent: existing.agent && !existing.agent.startsWith('aetherx_') ? existing.agent : agentName,
       callerId: existing.callerId || opts.callerId || publicCallerId,
-      technicalResult: opts.technicalResult || existing.technicalResult,
+      technicalResult: nextStatus,
       duration: opts.duration !== undefined && opts.duration > 0 ? opts.duration : existing.duration,
       startTime: opts.startTime || existing.startTime,
       answeredTime: opts.answeredTime || existing.answeredTime || '',

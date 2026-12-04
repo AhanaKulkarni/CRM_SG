@@ -94,6 +94,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     fetchCrmData();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchCrmData();
+      }
+    }, 15000);
+    return () => clearInterval(timer);
   }, []);
 
   // Update brand CSS variables whenever brand colors change

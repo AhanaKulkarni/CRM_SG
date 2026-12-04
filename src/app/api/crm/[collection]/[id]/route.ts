@@ -69,9 +69,40 @@ export async function PUT(
       delete patch.owner;
       delete patch.assignmentHistory;
     }
+    let prevRecord: any = null;
+    if (params.collection === 'employees' || params.collection === 'users') {
+      prevRecord = await dbRepo.find(colKey, (r: any) => r.id === params.id);
+    }
     const updated = await dbRepo.update(colKey, params.id, patch);
     if (!updated) {
       return NextResponse.json({ error: 'Record not found' }, { status: 404 });
+    }
+
+    // Sync editable employee display name across authorisedUsers, employees, leads, and callLogs
+    if ((params.collection === 'employees' || params.collection === 'users') && patch.name && prevRecord?.name && patch.name !== prevRecord.name) {
+      const newName = String(patch.name).trim();
+      const oldName = String(prevRecord.name).trim();
+      const targetEmail = String(prevRecord.email || updated.email || '').trim().toLowerCase();
+
+      if (targetEmail) {
+        const otherCol = params.collection === 'employees' ? 'authorisedUsers' : 'employees';
+        const match = await dbRepo.find(otherCol, (r: any) => String(r.email || '').trim().toLowerCase() === targetEmail);
+        if (match && match.name !== newName) {
+          await dbRepo.update(otherCol, match.id, { name: newName });
+        }
+      }
+      const allLeads = (await dbRepo.get('leads')) || [];
+      for (const l of allLeads) {
+        if (String(l.owner || '').trim() === oldName) {
+          await dbRepo.update('leads', l.id, { owner: newName });
+        }
+      }
+      const allCalls = (await dbRepo.get('callLogs')) || [];
+      for (const c of allCalls) {
+        if (String(c.agent || '').trim() === oldName) {
+          await dbRepo.update('callLogs', c.id, { agent: newName });
+        }
+      }
     }
     return NextResponse.json({ success: true, item: updated });
   } catch (err: any) {
