@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
-import { fetchPlivoRecordingsForCall, listAllPlivoRecordings } from '@/lib/plivo';
+import { fetchPlivoRecordingsForCall, listAllPlivoCalls, listAllPlivoRecordings } from '@/lib/plivo';
+import { mapPlivoStatus, normPhone, resolveCallingUser, upsertPlivoCallRecord } from '@/lib/plivoWebhook';
+import { getAuthorizedPlivoCallerId } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,11 +15,89 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => ({}));
   const isPrivileged = user.role === 'Admin' || user.role === 'Developer';
-  const calls = (await dbRepo.get('callLogs')) || [];
+  let calls = (await dbRepo.get('callLogs')) || [];
+  let recoveredCalls = 0;
 
   // Full paginated historical backfill for Admin/Developer (or when backfill=true)
   if (isPrivileged && body?.backfill !== false) {
-    const plivoRecs = await listAllPlivoRecordings(10);
+    const [plivoCalls, plivoRecs] = await Promise.all([
+      listAllPlivoCalls(5),
+      listAllPlivoRecordings(10),
+    ]);
+
+    const recByCallUuid = new Map(plivoRecs.map((r) => [r.callUuid, r]));
+    const users = (await dbRepo.get('authorisedUsers')) || [];
+
+    // Identify A-legs (sip:aetherx_...) so paired B-legs for the same call are not duplicated
+    const sipALegs = plivoCalls.filter((c) => c.fromNumber.toLowerCase().startsWith('sip:'));
+
+    for (const pc of plivoCalls) {
+      const alreadyExists = calls.some(
+        (existing: any) =>
+          existing.providerCallId === pc.callUuid ||
+          (existing.bLegCallUuid && existing.bLegCallUuid === pc.callUuid)
+      );
+      if (alreadyExists) continue;
+
+      const isBLegOfSip =
+        !pc.fromNumber.toLowerCase().startsWith('sip:') &&
+        pc.callDirection === 'outbound' &&
+        sipALegs.some((a) => {
+          const sameTo = normPhone(a.toNumber) && normPhone(a.toNumber) === normPhone(pc.toNumber);
+          const tA = Date.parse(a.endTime || a.initiationTime || '');
+          const tB = Date.parse(pc.endTime || pc.initiationTime || '');
+          return sameTo && Number.isFinite(tA) && Number.isFinite(tB) && Math.abs(tA - tB) <= 15000;
+        });
+      if (isBLegOfSip) continue;
+
+      let callingUser = await resolveCallingUser({ from: pc.fromNumber });
+      if (!callingUser && pc.fromNumber) {
+        const fromDigits = normPhone(pc.fromNumber);
+        callingUser =
+          users.find((u: any) => {
+            if (u.role !== 'Caller') return false;
+            const auth = getAuthorizedPlivoCallerId(u);
+            return auth.authorized && fromDigits && normPhone(auth.callerId) === fromDigits;
+          }) || null;
+      }
+
+      const callerAuth = callingUser ? getAuthorizedPlivoCallerId(callingUser) : null;
+      const rec = recByCallUuid.get(pc.callUuid);
+      const isAnswered = pc.callState.toUpperCase() === 'ANSWER';
+      const mappedStatus = isAnswered ? 'Answered/Connected' : mapPlivoStatus(pc.callState);
+
+      await upsertPlivoCallRecord({
+        callUuid: pc.callUuid,
+        from: pc.fromNumber,
+        to: pc.toNumber,
+        callerId: callerAuth?.authorized ? callerAuth.callerId : pc.fromNumber.startsWith('sip:') ? '' : pc.fromNumber,
+        direction: pc.fromNumber.toLowerCase().startsWith('sip:')
+          ? 'Outbound'
+          : pc.callDirection === 'inbound'
+          ? 'Inbound'
+          : 'Outbound',
+        technicalResult: mappedStatus,
+        duration: isAnswered ? pc.billDuration || pc.callDuration : 0,
+        startTime: pc.initiationTime || pc.endTime || undefined,
+        answeredTime: pc.answerTime || undefined,
+        endTime: pc.endTime || undefined,
+        providerRecordingUrl: rec?.recordingUrl,
+        recordingDuration: rec?.recordingDuration,
+        recordingId: rec?.recordingId,
+        recordingFormat: rec?.recordingFormat,
+        recordingTimestamp: rec?.addTime,
+        recordingStatus: rec ? 'Available' : isAnswered ? 'Not Available' : 'Not Available',
+        agentHint: callingUser?.name,
+        employeeIdHint: callingUser?.id,
+        eventNote: `Recovered from Plivo CDR (${pc.callUuid})`,
+      });
+      recoveredCalls++;
+    }
+
+    if (recoveredCalls > 0) {
+      calls = (await dbRepo.get('callLogs')) || [];
+    }
+
     let synced = 0;
     let alreadyLinked = 0;
     const unmatchedRecordings: Array<{
@@ -66,6 +146,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       mode: 'backfill',
+      recoveredCalls,
       totalFetched: plivoRecs.length,
       synced,
       alreadyLinked,

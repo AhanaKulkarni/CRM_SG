@@ -369,6 +369,71 @@ export async function listAllPlivoRecordings(maxPages = 10): Promise<
   return all;
 }
 
+export async function listAllPlivoCalls(maxPages = 5): Promise<
+  Array<{
+    callUuid: string;
+    fromNumber: string;
+    toNumber: string;
+    callDirection: 'inbound' | 'outbound';
+    callState: string;
+    callDuration: number;
+    billDuration: number;
+    initiationTime: string;
+    answerTime: string;
+    endTime: string;
+  }>
+> {
+  const { authId, authToken } = getPlivoEnv();
+  if (!authId || !authToken) return [];
+
+  const auth = Buffer.from(`${authId}:${authToken}`).toString('base64');
+  const all: Array<{
+    callUuid: string;
+    fromNumber: string;
+    toNumber: string;
+    callDirection: 'inbound' | 'outbound';
+    callState: string;
+    callDuration: number;
+    billDuration: number;
+    initiationTime: string;
+    answerTime: string;
+    endTime: string;
+  }> = [];
+
+  const limit = 20;
+  for (let page = 0; page < maxPages; page++) {
+    const offset = page * limit;
+    const res = await fetch(
+      `https://api.plivo.com/v1/Account/${authId}/Call/?limit=${limit}&offset=${offset}`,
+      { headers: { Authorization: `Basic ${auth}` }, cache: 'no-store' }
+    );
+    if (!res.ok) break;
+    const data = await res.json().catch(() => ({}));
+    const objects: any[] = Array.isArray(data?.objects) ? data.objects : [];
+    if (objects.length === 0) break;
+
+    for (const c of objects) {
+      if (!c?.call_uuid) continue;
+      all.push({
+        callUuid: c.call_uuid,
+        fromNumber: c.from_number || '',
+        toNumber: c.to_number || '',
+        callDirection: c.call_direction === 'inbound' ? 'inbound' : 'outbound',
+        callState: c.call_state || '',
+        callDuration: Number(c.call_duration || 0),
+        billDuration: Number(c.bill_duration || 0),
+        initiationTime: c.initiation_time || '',
+        answerTime: c.answer_time || '',
+        endTime: c.end_time || '',
+      });
+    }
+
+    if (objects.length < limit) break;
+  }
+
+  return all;
+}
+
 export async function configurePlivoApplicationWebhooks(baseUrl: string) {
   const { authId, authToken, applicationId } = getPlivoEnv();
   if (!authId || !authToken || !applicationId) {

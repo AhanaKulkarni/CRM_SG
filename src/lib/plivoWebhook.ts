@@ -128,7 +128,7 @@ export async function upsertPlivoCallRecord(opts: {
   recordingId?: string;
   recordingFormat?: string;
   recordingTimestamp?: string;
-  recordingStatus?: 'Processing' | 'Available' | 'Failed';
+  recordingStatus?: 'Processing' | 'Available' | 'Failed' | 'Not Available';
   agentHint?: string;
   employeeIdHint?: string;
   leadIdHint?: string;

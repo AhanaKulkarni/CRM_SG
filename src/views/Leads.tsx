@@ -1843,7 +1843,7 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
   const calls = (state.calls || [])
     .filter((c: any) => {
       if (isCaller && c.employeeId !== state.session?.id && c.agent !== currentUserName) return false;
-      if (c.leadId && c.leadId === lead.id) return true;
+      if (c.leadId) return c.leadId === lead.id;
       const cPhone10 = String(c.phone || '').replace(/\D/g, '').slice(-10);
       if (leadPhone10 && cPhone10 && leadPhone10 === cPhone10) return true;
       return c.contact && c.contact === lead.name;

@@ -97,7 +97,7 @@ function Dialer({ selectedLeadId, onSelectLead }: { selectedLeadId?: string; onS
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      setRecordConsent(localStorage.getItem('aetherx_plivo_recording') === 'true');
+      setRecordConsent(localStorage.getItem('aetherx_plivo_recording') !== 'false');
     }
   }, []);
 
@@ -439,10 +439,12 @@ export function TelecallingView() {
         if (Array.isArray(data.unmatchedRecordings)) {
           setUnmatchedRecs(data.unmatchedRecordings);
         }
+        const recCount = data.synced || 0;
+        const callCount = data.recoveredCalls || 0;
         toast.success(
-          data.synced > 0
-            ? `Synced ${data.synced} new Plivo recording(s)`
-            : 'Recordings checked — all available recordings are up to date'
+          recCount > 0 || callCount > 0
+            ? `Recovered ${callCount} call(s) & synced ${recCount} recording(s)`
+            : 'Call logs & recordings checked — all records are up to date'
         );
       } else {
         toast.error(data?.error || 'Failed to sync recordings');
@@ -658,6 +660,8 @@ export function TelecallingView() {
             { key: 'technicalResult', label: 'statuses', options: TECHNICAL_RESULTS },
             { key: 'disposition', label: 'dispositions', options: SALES_DISPOSITIONS },
             { key: 'agent', label: 'employees', options: [...new Set(calls.map((c: any) => c.agent).filter(Boolean))] },
+            { key: 'company', label: 'companies', options: [...new Set(calls.map((c: any) => c.company).filter(Boolean))] },
+            { key: 'recordingStatus', label: 'recordings', options: ['Available', 'Processing', 'Not Available', 'Failed'] },
           ]}
           columns={[
             {

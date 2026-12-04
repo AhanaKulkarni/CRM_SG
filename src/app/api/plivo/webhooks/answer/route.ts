@@ -18,7 +18,7 @@ async function handleAnswer(req: Request) {
   const callUuid = params.CallUUID || `plivo-${Date.now()}`;
   const from = params.From || '';
   const to = params.To || '';
-  const recordCall = params['X-PH-Record'] === 'true' || params.Record === 'true';
+  const recordCall = params['X-PH-Record'] !== 'false' && params.Record !== 'false';
   const agentHint = params['X-PH-Agent'] || from;
   const employeeIdHint = params['X-PH-EmployeeId'] || '';
   const requestedCallerId = params['X-PH-CallerId'] || '';
