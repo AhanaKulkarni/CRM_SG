@@ -201,6 +201,7 @@ export function LeadsView() {
     crmDuplicates: number;
     fileDuplicates: number;
     invalid: number;
+    needsReview?: number;
     failed: number;
     totalInDb?: number;
     failedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }>;
@@ -368,6 +369,7 @@ export function LeadsView() {
       duplicateCount: entries.filter((e) => e.status === 'duplicate').length,
       crmDupCount: entries.filter((e) => e.status === 'duplicate' && e.dupSource === 'crm').length,
       fileDupCount: entries.filter((e) => e.status === 'duplicate' && e.dupSource === 'file').length,
+      needsReviewCount: entries.filter((e) => e.status === 'needs_review').length,
       invalidCount: entries.filter((e) => e.status === 'invalid').length,
     };
   }, [parsedRows, columnMapping, isCaller, currentUser, bulkOwner, bulkCategory, allLeads]);
@@ -825,7 +827,13 @@ export function LeadsView() {
                     const headers = Object.keys(rows[0] || {}).filter(Boolean);
                     setParsedRows(rows);
                     setBulkHeaders(headers);
-                    setColumnMapping(autoDetectColumnMapping(headers));
+                    const detected = autoDetectColumnMapping(headers);
+                    let savedMapping: Record<string, string> | null = null;
+                    try {
+                      const rawSaved = localStorage.getItem(`aetherx_lead_mapping_${headers.join('|')}`);
+                      if (rawSaved) savedMapping = JSON.parse(rawSaved);
+                    } catch {}
+                    setColumnMapping(savedMapping ? { ...detected, ...savedMapping } : detected);
                     toast.success(`Loaded ${rows.length} rows from ${file.name}`);
                   } catch (err: any) {
                     const msg = err?.message || 'Failed to parse uploaded file.';
@@ -936,6 +944,9 @@ export function LeadsView() {
                   <Badge tone="warning">
                     Duplicate: {bulkPreview.duplicateCount} ({bulkPreview.crmDupCount} CRM · {bulkPreview.fileDupCount} File)
                   </Badge>
+                  {bulkPreview.needsReviewCount > 0 && (
+                    <Badge tone="warning">Missing Phone: {bulkPreview.needsReviewCount}</Badge>
+                  )}
                   <Badge tone="danger">Invalid: {bulkPreview.invalidCount}</Badge>
                 </div>
               </div>
@@ -952,9 +963,15 @@ export function LeadsView() {
                       <select
                         className="w-full h-8 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
                         value={mappedHeader}
-                        onChange={(e) =>
-                          setColumnMapping((prev) => ({ ...prev, [field.key]: e.target.value }))
-                        }
+                        onChange={(e) => {
+                          const next = { ...columnMapping, [field.key]: e.target.value };
+                          setColumnMapping(next);
+                          try {
+                            if (bulkHeaders.length > 0) {
+                              localStorage.setItem(`aetherx_lead_mapping_${bulkHeaders.join('|')}`, JSON.stringify(next));
+                            }
+                          } catch {}
+                        }}
                       >
                         <option value="">-- Auto / None --</option>
                         {bulkHeaders.map((h) => (
@@ -996,7 +1013,7 @@ export function LeadsView() {
                             className={
                               item.status === 'ready'
                                 ? 'text-[#26A879] font-semibold'
-                                : item.status === 'duplicate'
+                                : item.status === 'duplicate' || item.status === 'needs_review'
                                 ? 'text-[#E7A23A] font-semibold'
                                 : 'text-[#E15B63] font-semibold'
                             }
@@ -1004,6 +1021,8 @@ export function LeadsView() {
                           >
                             {item.status === 'ready'
                               ? 'Ready'
+                              : item.status === 'needs_review'
+                              ? 'Missing Phone (Needs Review)'
                               : item.status === 'duplicate'
                               ? `Dup (${item.dupSource === 'file' ? 'File' : 'CRM'})`
                               : item.reason || 'Invalid'}
@@ -1041,7 +1060,8 @@ export function LeadsView() {
             <div className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 space-y-2 text-xs" data-testid="bulk-leads-report">
               <p className="font-semibold text-[#1C2433]">
                 Import Reconciliation — {importReport.imported} imported
-                {importReport.updated > 0 ? `, ${importReport.updated} updated` : ''},{' '}
+                {importReport.updated > 0 ? `, ${importReport.updated} updated` : ''}
+                {(importReport.needsReview || 0) > 0 ? `, ${importReport.needsReview} missing phone` : ''},{' '}
                 {importReport.duplicates} duplicate ({importReport.crmDuplicates} CRM · {importReport.fileDuplicates} file),{' '}
                 {importReport.invalid} invalid, {importReport.failed} failed
                 {importReport.totalInDb !== undefined ? ` · Total in CRM: ${importReport.totalInDb}` : ''}
@@ -1105,6 +1125,7 @@ export function LeadsView() {
                 let totalCrmDups = 0;
                 let totalFileDups = 0;
                 let totalInvalid = 0;
+                let totalNeedsReview = 0;
                 let totalFailed = 0;
                 let lastTotalInDb: number | undefined;
                 const allFailedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }> = [];
@@ -1129,35 +1150,45 @@ export function LeadsView() {
                       return { rowNumber: start + idx + 1, lead };
                     });
 
-                    try {
-                      const res = await fetch('/api/crm/leads/bulk', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          rows: mappedPayload,
-                          defaultOwner: isCaller ? currentUser : bulkOwner,
-                          defaultCategory: bulkCategory,
-                          duplicateMode,
-                        }),
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (!res.ok) {
-                        throw new Error(data?.error || `Batch ${b + 1} failed (${res.status})`);
+                    let batchSucceeded = false;
+                    let lastBatchErr: any = null;
+                    for (let attempt = 1; attempt <= 2 && !batchSucceeded; attempt++) {
+                      try {
+                        const res = await fetch('/api/crm/leads/bulk', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            rows: mappedPayload,
+                            defaultOwner: isCaller ? currentUser : bulkOwner,
+                            defaultCategory: bulkCategory,
+                            duplicateMode,
+                          }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          throw new Error(data?.error || `Batch ${b + 1} failed (${res.status})`);
+                        }
+                        totalImported += data.imported || 0;
+                        totalUpdated += data.updated || 0;
+                        totalCrmDups += data.crmDuplicates || 0;
+                        totalFileDups += data.fileDuplicates || 0;
+                        totalInvalid += data.invalid || 0;
+                        totalNeedsReview += data.needsReview || 0;
+                        if (typeof data.totalInDb === 'number') lastTotalInDb = data.totalInDb;
+                        if (Array.isArray(data.failedRows)) allFailedRows.push(...data.failedRows);
+                        batchSucceeded = true;
+                      } catch (err: any) {
+                        lastBatchErr = err;
+                        if (attempt < 2) await new Promise((r) => setTimeout(r, 400));
                       }
-                      totalImported += data.imported || 0;
-                      totalUpdated += data.updated || 0;
-                      totalCrmDups += data.crmDuplicates || 0;
-                      totalFileDups += data.fileDuplicates || 0;
-                      totalInvalid += data.invalid || 0;
-                      if (typeof data.totalInDb === 'number') lastTotalInDb = data.totalInDb;
-                      if (Array.isArray(data.failedRows)) allFailedRows.push(...data.failedRows);
-                    } catch (batchErr: any) {
+                    }
+                    if (!batchSucceeded) {
                       totalFailed += mappedPayload.length;
                       for (const item of mappedPayload) {
                         allFailedRows.push({
                           rowNumber: item.rowNumber,
                           status: 'Batch Failed',
-                          reason: batchErr?.message || 'Network/server batch failure',
+                          reason: lastBatchErr?.message || 'Network/server batch failure',
                           lead: item.lead,
                         });
                       }
@@ -1176,6 +1207,7 @@ export function LeadsView() {
                     crmDuplicates: totalCrmDups,
                     fileDuplicates: totalFileDups,
                     invalid: totalInvalid,
+                    needsReview: totalNeedsReview,
                     failed: totalFailed,
                     totalInDb: lastTotalInDb,
                     failedRows: allFailedRows,
@@ -1195,7 +1227,7 @@ export function LeadsView() {
               }}
             >
               <Upload className="w-4 h-4" />
-              Import {bulkPreview.readyCount > 0 ? `${bulkPreview.readyCount} Valid ` : ''}Leads
+              Import {bulkPreview.readyCount + bulkPreview.needsReviewCount > 0 ? `${bulkPreview.readyCount + bulkPreview.needsReviewCount} Eligible ` : ''}Leads
             </Button>
           </div>
         </div>

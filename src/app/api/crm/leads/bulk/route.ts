@@ -31,6 +31,7 @@ export async function POST(request: Request) {
     let crmDuplicates = 0;
     let fileDuplicates = 0;
     let invalid = 0;
+    let needsReview = 0;
     let updated = 0;
 
     for (let i = 0; i < rows.length; i++) {
@@ -99,6 +100,14 @@ export async function POST(request: Request) {
         continue;
       }
 
+      if (check.status === 'needs_review') {
+        needsReview++;
+        candidate.status = 'Missing Phone';
+        candidate.notes = [candidate.notes, 'Missing Phone — calling unavailable until a valid number is added']
+          .filter(Boolean)
+          .join(' | ');
+      }
+
       acceptedBatch.push(candidate);
       batchIndex.add(candidate);
     }
@@ -125,6 +134,7 @@ export async function POST(request: Request) {
       crmDuplicates,
       fileDuplicates,
       invalid,
+      needsReview,
       failed: 0,
       totalInDb,
       items: createdItems,

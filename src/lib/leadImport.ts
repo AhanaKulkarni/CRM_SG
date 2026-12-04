@@ -82,9 +82,9 @@ export function matrixToRecords(rows: any[][]): Record<string, string>[] {
 
   let headerIdx = 0;
   let bestScore = -1;
-  const scanLimit = Math.min(10, rows.length - 1);
+  const scanLimit = Math.min(25, rows.length - 1);
   for (let r = 0; r < scanLimit; r++) {
-    const cells = (rows[r] || []).map((c) => String(c ?? '').replace(/\s+/g, ' ').trim());
+    const cells = (rows[r] || []).map((c) => String(c ?? '').replace(/[\u00A0\s]+/g, ' ').trim());
     const nonEmpty = cells.filter(Boolean);
     if (nonEmpty.length < 2) continue;
     const hintHits = nonEmpty.filter((c) =>
@@ -98,7 +98,7 @@ export function matrixToRecords(rows: any[][]): Record<string, string>[] {
   }
 
   const rawHeaders = (rows[headerIdx] || []).map((h, i) => {
-    const clean = String(h ?? '').replace(/\s+/g, ' ').trim();
+    const clean = String(h ?? '').replace(/[\u00A0\s]+/g, ' ').trim();
     return clean || `Column_${i + 1}`;
   });
 
@@ -126,8 +126,15 @@ export function matrixToRecords(rows: any[][]): Record<string, string>[] {
 }
 
 export function normalizeLeadPhone(raw: string | number = '', countryCode: string | number = '91'): string {
-  const str = String(raw || '').trim();
+  let str = String(raw ?? '').trim();
   if (!str) return '';
+  // Handle Excel float / scientific notation (e.g. "9.742244414e+9" or "9742244414.0")
+  if (/^\d+(\.\d+)?[eE][+-]?\d+$/.test(str)) {
+    const num = Number(str);
+    if (Number.isFinite(num)) str = Math.round(num).toFixed(0);
+  } else if (/^\+?\d+\.0+$/.test(str)) {
+    str = str.replace(/\.0+$/, '');
+  }
   if (str.startsWith('+')) return '+' + str.slice(1).replace(/\D/g, '');
   const digits = str.replace(/\D/g, '');
   if (!digits) return '';
@@ -277,6 +284,26 @@ export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
   const cleanHeaders = headers.map((h) => h.trim()).filter(Boolean);
   const usedHeaders = new Set<string>();
 
+  const NON_PERSON_NAME_QUALIFIERS = [
+    'industry',
+    'plan',
+    'file',
+    'sheet',
+    'stage',
+    'state',
+    'city',
+    'country',
+    'video',
+    'thumb',
+    'company',
+    'business',
+    'organisation',
+    'organization',
+    'startup',
+    'brand',
+    'firm',
+  ];
+
   // Pass 1: exact normalized match
   for (const field of CRM_LEAD_MAPPING_FIELDS) {
     for (const alias of field.aliases) {
@@ -291,13 +318,17 @@ export function autoDetectColumnMapping(headers: string[]): ColumnMapping {
     }
   }
 
-  // Pass 2: token / word-boundary match (never match substrings like "hotel" -> "tel")
+  // Pass 2: token / word-boundary match (never match substrings like "hotel" -> "tel",
+  // and never map "Industry Name" / "Plan Name" etc. to person "Full Name")
   for (const field of CRM_LEAD_MAPPING_FIELDS) {
     if (mapping[field.key]) continue;
     const partial = cleanHeaders.find((h) => {
       if (usedHeaders.has(h)) return false;
       const norm = h.toLowerCase().replace(/[_-]+/g, ' ').trim();
       const tokens = norm.split(/\s+/);
+      if (field.key === 'name' && NON_PERSON_NAME_QUALIFIERS.some((q) => tokens.includes(q))) {
+        return false;
+      }
       return field.aliases.some((alias) => {
         if (alias.includes(' ')) return norm.includes(alias);
         return tokens.includes(alias);
@@ -324,12 +355,19 @@ export function mapRowWithMapping(
     return v !== undefined && v !== null ? String(v).trim() : '';
   };
 
-  const mappedCompany = pick('company') || base.company;
+  const pickedCompany = pick('company');
+  const mappedCompany = pickedCompany || (base.company && base.company !== 'Direct Lead' ? base.company : '') || 'Direct Lead';
   const mappedEmail = pick('email') || base.email;
   const countryCode = getField(row, 'Country Code', 'country_code') || '91';
   const rawMappedPhone = pick('phone');
   const mappedPhone = rawMappedPhone ? normalizeLeadPhone(rawMappedPhone, countryCode) : base.phone;
-  const mappedName = pick('name') || (mapping.company ? mappedCompany : '') || base.name;
+
+  const pickedName = pick('name');
+  const cleanBaseName = base.name && base.name !== 'Direct Lead' ? base.name : '';
+  const cleanCompanyForName = mappedCompany && mappedCompany !== 'Direct Lead' ? mappedCompany : '';
+  const emailHandle = mappedEmail ? mappedEmail.split('@')[0] : '';
+  const mappedName = pickedName || cleanBaseName || cleanCompanyForName || emailHandle || mappedPhone;
+
   const mappedCity = pick('city') || base.city;
   const rawSource = pick('source');
   const mappedSource = SOURCES.includes(rawSource) ? rawSource : base.source;
@@ -408,16 +446,19 @@ export function validateLeadCandidate(
   candidate: any,
   existingLeadsOrIndex: any[] | LeadDuplicateIndex,
   batchLeadsOrIndex: any[] | LeadDuplicateIndex = []
-): { status: 'ready' | 'duplicate' | 'invalid'; dupSource?: 'crm' | 'file'; reason?: string } {
+): { status: 'ready' | 'needs_review' | 'duplicate' | 'invalid'; dupSource?: 'crm' | 'file'; reason?: string } {
   const name = String(candidate.name || '').trim();
-  const phoneDigits = String(candidate.phone || '').replace(/\D/g, '');
+  const company = String(candidate.company || '').trim();
+  const phoneRaw = String(candidate.phone || '').trim();
+  const phoneDigits = phoneRaw.replace(/\D/g, '');
   const email = String(candidate.email || '').trim();
 
-  if (!name || name.toLowerCase() === 'direct lead') {
-    return { status: 'invalid', reason: 'Missing required Full Name' };
-  }
-  if (!phoneDigits || phoneDigits.length < 7 || phoneDigits.length > 15) {
-    return { status: 'invalid', reason: 'Missing or invalid Phone Number (7–15 digits required)' };
+  const hasValidIdentity =
+    (name && name.toLowerCase() !== 'direct lead') ||
+    (company && company.toLowerCase() !== 'direct lead');
+
+  if (!hasValidIdentity) {
+    return { status: 'invalid', reason: 'Missing required Full Name or Company Name' };
   }
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { status: 'invalid', reason: `Invalid Email format (${email})` };
@@ -446,6 +487,13 @@ export function validateLeadCandidate(
       status: 'duplicate',
       dupSource: 'file',
       reason: `Duplicate within uploaded file (matching ${fileMatch.by === 'phone' ? 'phone' : fileMatch.by === 'email' ? 'email' : 'name+company'})`,
+    };
+  }
+
+  if (!phoneDigits || phoneDigits.length < 7 || phoneDigits.length > 15) {
+    return {
+      status: 'needs_review',
+      reason: 'Missing Phone — calling unavailable until a valid number is added',
     };
   }
 
