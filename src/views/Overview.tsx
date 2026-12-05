@@ -42,6 +42,7 @@ import {
 import { AdminCallerDashboardModal } from '@/components/AdminCallerDashboardModal';
 import { CompanyLeadsModal } from '@/components/CompanyLeadsModal';
 import { getLeadCategory } from '@/lib/leadImport';
+import { isLeadOwnedByUser } from '@/lib/rbac';
 import {
   Card,
   CardHead,
@@ -423,47 +424,48 @@ export default function OverviewView() {
               );
               const live = deriveLiveCallerStatus(callerCalls);
               const cm = computeCallMetrics(callerCalls);
-              const assignedCount = rawLeads.filter(
-                (l: any) => l.owner === caller.name || l.assignedCallerId === caller.id || l.assignedCallerId === caller.userId
-              ).length;
+              const assignedCount = rawLeads.filter((l: any) => isLeadOwnedByUser(l, caller, employees)).length;
               return (
                 <button
                   key={caller.id}
                   type="button"
                   onClick={() => setActiveCallerModal(caller)}
                   data-testid={`open-caller-dashboard-${caller.id}`}
-                  className="text-left p-4 rounded-2xl neu-surface hover:ring-2 hover:ring-brand/40 transition-all group"
+                  className="text-left p-4 rounded-2xl bg-white/80 border border-[#E1E5ED] shadow-sm hover:border-brand/50 hover:shadow-md transition-all group flex flex-col justify-between gap-3"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Avatar name={caller.name} size={34} />
-                      <div className="min-w-0">
-                        <p className="font-semibold text-sm text-[#1C2433] truncate group-hover:text-brand">
-                          {caller.name}
-                        </p>
-                        <p className="text-[11px] text-[#778196] truncate">{caller.plivoNumber || caller.email}</p>
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar name={caller.name} size={36} />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-sm text-[#1C2433] truncate group-hover:text-brand">
+                            {caller.name}
+                          </p>
+                          <p className="text-[11px] text-[#778196] truncate">{caller.plivoNumber || caller.email}</p>
+                        </div>
                       </div>
+                      <ArrowUpRight className="w-4 h-4 text-[#778196] group-hover:text-brand shrink-0 mt-0.5 transition-colors" />
                     </div>
-                    <Badge tone={live.tone}>
-                      {live.label}
-                    </Badge>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-[11px] pt-2 border-t border-[#E1E5ED]">
                     <div>
-                      <p className="text-[#778196]">Calls / Ans</p>
-                      <p className="font-semibold tabular-nums text-[#1C2433]">
+                      <Badge tone={live.tone}>{live.label}</Badge>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px] p-2.5 rounded-xl bg-[#F4F6FA] border border-[#E1E5ED]/80">
+                    <div>
+                      <p className="text-[#778196] text-[10px]">Calls / Ans</p>
+                      <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">
                         {cm.totalAttempts} / <span className="text-[#26A879]">{cm.connectedCalls}</span>
                       </p>
                     </div>
                     <div>
-                      <p className="text-[#778196]">Talk Time</p>
-                      <p className="font-semibold tabular-nums text-[#1C2433]">
+                      <p className="text-[#778196] text-[10px]">Talk Time</p>
+                      <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">
                         {formatTalkDuration(cm.totalTalkSeconds)}
                       </p>
                     </div>
                     <div>
-                      <p className="text-[#778196]">Leads</p>
-                      <p className="font-semibold tabular-nums text-[#1C2433]">{assignedCount}</p>
+                      <p className="text-[#778196] text-[10px]">Leads</p>
+                      <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">{assignedCount}</p>
                     </div>
                   </div>
                 </button>
