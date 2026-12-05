@@ -104,7 +104,25 @@ export async function PUT(
         }
       }
     }
-    return NextResponse.json({ success: true, item: updated });
+    let activity: any = null;
+    if (params.collection === 'leads' || params.collection === 'calls') {
+      const targetName = updated.name || updated.company || updated.contact || params.id;
+      const actionParts: string[] = [];
+      if (patch.status) actionParts.push(`status → ${patch.status}`);
+      if (patch.disposition) actionParts.push(`outcome → ${patch.disposition}`);
+      if (patch.followUp) actionParts.push(`follow-up → ${patch.followUp}`);
+      if (actionParts.length > 0) {
+        activity = await dbRepo.insert('activityLogs', {
+          who: user.name,
+          what: `updated ${params.collection.slice(0, -1)} (${actionParts.join(', ')})`,
+          target: targetName,
+          type: params.collection,
+          time: new Date().toISOString(),
+        });
+      }
+    }
+
+    return NextResponse.json({ success: true, item: updated, activity });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

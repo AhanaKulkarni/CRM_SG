@@ -994,16 +994,25 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (['Interested', 'Callback', 'Call Back Required', 'Follow-up Scheduled'].includes(salesDisp)) {
-      await store.add('reminders', {
-        title: `Follow-up call with ${wrapCall.contactName} (${wrapCall.company})`,
-        type: 'Follow-up',
-        due: fuDate,
-        time: fuTime || '11:00',
-        owner: wrapCall.employeeName,
-        done: false,
-        auto: true,
-        related: wrapCall.company,
-      });
+      const reminderTitle = `Follow-up call with ${wrapCall.contactName} (${wrapCall.company})`;
+      const duplicateReminder = (state.reminders || []).find(
+        (r: any) =>
+          !r.done &&
+          r.due === fuDate &&
+          (r.title === reminderTitle || (wrapCall.contactName && r.title?.includes(wrapCall.contactName)))
+      );
+      if (!duplicateReminder) {
+        await store.add('reminders', {
+          title: reminderTitle,
+          type: 'Follow-up',
+          due: fuDate,
+          time: fuTime || '11:00',
+          owner: wrapCall.employeeName,
+          done: false,
+          auto: true,
+          related: wrapCall.company,
+        });
+      }
     }
 
     if (wrapCall.leadId) {

@@ -131,66 +131,72 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const api = useMemo(() => {
     const add = async (col: string, item: any) => {
-      const tempId = item.id || crypto.randomUUID();
-      const rec = { id: tempId, ...item };
-
-      // Optimistic update
-      setState((s: any) => ({
-        ...s,
-        [col]: [rec, ...(s[col] || [])],
-      }));
-
       try {
         const res = await fetch(`/api/crm/${col}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(item),
         });
-        if (res.ok) {
-          const { item: created } = await res.json();
-          setState((s: any) => ({
-            ...s,
-            [col]: (s[col] || []).map((x: any) => (x.id === tempId ? created : x)),
-          }));
-          return created;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `Failed to save ${col} (${res.status})`);
         }
+        const created = data.item;
+        setState((s: any) => ({
+          ...s,
+          [col]: [created, ...(s[col] || []).filter((x: any) => x.id !== created.id)],
+          lastSyncAt: new Date().toISOString(),
+        }));
+        return created;
       } catch (err) {
         console.error(`Failed to add item to ${col}`, err);
+        throw err;
       }
-      return rec;
     };
 
     const update = async (col: string, id: string, patch: any) => {
-      // Optimistic update
-      setState((s: any) => ({
-        ...s,
-        [col]: (s[col] || []).map((x: any) => (x.id === id ? { ...x, ...patch } : x)),
-      }));
-
       try {
-        await fetch(`/api/crm/${col}/${id}`, {
+        const res = await fetch(`/api/crm/${col}/${id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patch),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `Failed to update ${col} (${res.status})`);
+        }
+        const saved = data.item || patch;
+        setState((s: any) => ({
+          ...s,
+          [col]: (s[col] || []).map((x: any) => (x.id === id ? { ...x, ...saved } : x)),
+          ...(data.activity ? { activity: [data.activity, ...(s.activity || [])] } : {}),
+          lastSyncAt: new Date().toISOString(),
+        }));
+        return saved;
       } catch (err) {
         console.error(`Failed to update ${col} item ${id}`, err);
+        throw err;
       }
     };
 
     const remove = async (col: string, id: string) => {
-      // Optimistic removal
-      setState((s: any) => ({
-        ...s,
-        [col]: (s[col] || []).filter((x: any) => x.id !== id),
-      }));
-
       try {
-        await fetch(`/api/crm/${col}/${id}`, {
+        const res = await fetch(`/api/crm/${col}/${id}`, {
           method: 'DELETE',
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `Failed to delete ${col} (${res.status})`);
+        }
+        setState((s: any) => ({
+          ...s,
+          [col]: (s[col] || []).filter((x: any) => x.id !== id),
+          lastSyncAt: new Date().toISOString(),
+        }));
+        return true;
       } catch (err) {
         console.error(`Failed to delete ${col} item ${id}`, err);
+        throw err;
       }
     };
 

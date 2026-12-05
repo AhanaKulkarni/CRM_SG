@@ -397,6 +397,8 @@ export function RemindersView() {
   const searchParams = useSearchParams();
   const [tab, setTab] = useState(searchParams?.get('tab') || 'Reminders');
   const [nf, setNf] = useState('All');
+  const [emailDispatchInfo, setEmailDispatchInfo] = useState<{ status: string; message?: string; dueCount?: number } | null>(null);
+  const [checkingEmail, setCheckingEmail] = useState(false);
   const [rules, setRules] = useState({
     followup: true,
     deadline: true,
@@ -405,6 +407,34 @@ export function RemindersView() {
   });
 
   const reminders = state.reminders || [];
+  const overdueReminders = reminders.filter((r: any) => !r.done && r.due && r.due < todayIso);
+  const upcomingReminders = reminders.filter((r: any) => !r.done && (!r.due || r.due >= todayIso));
+
+  const checkReminderEmails = async () => {
+    setCheckingEmail(true);
+    try {
+      const res = await fetch('/api/reminders/notify', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Email alert check failed');
+      setEmailDispatchInfo({
+        status: data.emailStatus || 'Not Configured',
+        message: data.message,
+        dueCount: data.dueCount,
+      });
+      if (data.emailStatus === 'Sent') {
+        toast.success(`Sent ${data.sent} reminder email(s)`);
+      } else if (data.emailStatus === 'Failed') {
+        toast.error(`Email delivery failed for ${data.failed} reminder(s)`);
+      } else {
+        toast.info(data.message || 'Email provider not configured');
+      }
+    } catch (err: any) {
+      setEmailDispatchInfo({ status: 'Failed', message: err.message });
+      toast.error(err.message);
+    } finally {
+      setCheckingEmail(false);
+    }
+  };
   const notifs = (state.notifications || []).filter(
     (n: any) => nf === 'All' || (nf === 'Unread' ? !n.read : n.read)
   );
@@ -420,8 +450,42 @@ export function RemindersView() {
       />
 
       {tab === 'Reminders' && (
-        <CrudTable
-          testid="reminders"
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Card variant="clean" className="p-3.5 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Overdue Follow-ups</p>
+                <p className="text-xl font-bold tabular-nums text-[#E15B63]" data-testid="reminders-overdue-count">
+                  {overdueReminders.length}
+                </p>
+              </div>
+              <Badge tone={overdueReminders.length > 0 ? 'danger' : 'success'}>
+                {overdueReminders.length > 0 ? 'Action Needed' : 'Clear'}
+              </Badge>
+            </Card>
+            <Card variant="clean" className="p-3.5 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Upcoming Pending</p>
+                <p className="text-xl font-bold tabular-nums text-[#1C2433]" data-testid="reminders-upcoming-count">
+                  {upcomingReminders.length}
+                </p>
+              </div>
+              <Badge tone="brand">Scheduled</Badge>
+            </Card>
+            <Card variant="clean" className="p-3.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Email Notification Status</p>
+                <p className="text-xs font-semibold text-[#1C2433] truncate" data-testid="reminders-email-status">
+                  {emailDispatchInfo ? emailDispatchInfo.status : 'Ready to check'}
+                </p>
+              </div>
+              <Button size="sm" variant="secondary" onClick={checkReminderEmails} disabled={checkingEmail} data-testid="check-reminder-emails-btn">
+                {checkingEmail ? 'Checking…' : 'Check Alerts'}
+              </Button>
+            </Card>
+          </div>
+          <CrudTable
+            testid="reminders"
           collection="reminders"
           entity="Reminder"
           addLabel="New reminder"
@@ -484,11 +548,14 @@ export function RemindersView() {
               key: 'done',
               label: 'Status',
               render: (r: any) => (
-                <Badge tone={r.done ? 'success' : 'warning'}>{r.done ? 'Done' : 'Pending'}</Badge>
+                <Badge tone={r.done ? 'success' : r.due < todayIso ? 'danger' : 'warning'}>
+                  {r.done ? 'Done' : r.due < todayIso ? 'Overdue' : 'Pending'}
+                </Badge>
               ),
             },
           ]}
         />
+        </div>
       )}
 
       {tab === 'Notification Centre' && (

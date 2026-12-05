@@ -584,20 +584,54 @@ export function TelecallingView() {
         />
       </div>
 
+      {/* Dedicated Inbound vs Outbound & Missed Analytics Strip */}
+      <Card variant="clean" className="p-4" data-testid="calling-direction-analytics">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-semibold text-[#1C2433]">Calling Analytics — Inbound vs Outbound</h3>
+          <span className="text-[11px] text-[#778196]">Independent missed inbound &amp; missed outbound tracking</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+          <div className="p-2.5 rounded-xl neu-surface">
+            <p className="text-[10px] uppercase tracking-wider text-[#778196]">Outbound</p>
+            <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{metrics.outboundCalls}</p>
+          </div>
+          <div className="p-2.5 rounded-xl neu-surface">
+            <p className="text-[10px] uppercase tracking-wider text-[#778196]">Answered Out</p>
+            <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{metrics.answeredOutboundCalls}</p>
+          </div>
+          <div className="p-2.5 rounded-xl neu-surface">
+            <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed Outbound</p>
+            <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{metrics.missedOutboundCalls}</p>
+          </div>
+          <div className="p-2.5 rounded-xl neu-surface">
+            <p className="text-[10px] uppercase tracking-wider text-[#778196]">Inbound</p>
+            <p className="text-base font-bold tabular-nums text-[#0EA5E9] mt-0.5">{metrics.inboundCalls}</p>
+          </div>
+          <div className="p-2.5 rounded-xl neu-surface">
+            <p className="text-[10px] uppercase tracking-wider text-[#778196]">Answered In</p>
+            <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{metrics.answeredInboundCalls}</p>
+          </div>
+          <div className="p-2.5 rounded-xl neu-surface">
+            <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed Inbound</p>
+            <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{metrics.missedInboundCalls}</p>
+          </div>
+        </div>
+      </Card>
+
       {callerAnalytics.length > 0 && (
         <Card variant="clean" className="p-4" data-testid="caller-talktime-table">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold text-[#1C2433]">Caller-Wise Talk-Time & Call Summary (Asia/Kolkata)</h3>
-            <span className="text-[11px] text-[#778196]">Actual connected talk-time only</span>
+            <h3 className="text-sm font-semibold text-[#1C2433]">Caller-Wise Outbound Talk-Time Summary (Asia/Kolkata)</h3>
+            <span className="text-[11px] text-[#778196]">Actual connected talk-time · Outbound-focused</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="text-[10px] uppercase tracking-wider text-[#778196] border-b border-[#E1E5ED]">
                 <tr>
                   <th className="py-2 pr-3">Caller</th>
-                  <th className="py-2 pr-3">Attempts</th>
+                  <th className="py-2 pr-3">Outbound</th>
                   <th className="py-2 pr-3">Connected</th>
-                  <th className="py-2 pr-3">Missed</th>
+                  <th className="py-2 pr-3">Missed Out</th>
                   <th className="py-2 pr-3">Busy</th>
                   <th className="py-2 pr-3">Failed</th>
                   <th className="py-2 pr-3">Total Talk</th>
@@ -610,9 +644,9 @@ export function TelecallingView() {
                 {callerAnalytics.map((ca) => (
                   <tr key={ca.callerName}>
                     <td className="py-2 pr-3 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
-                    <td className="py-2 pr-3 tabular-nums">{ca.totalAttempts}</td>
-                    <td className="py-2 pr-3 tabular-nums text-[#26A879] font-medium">{ca.connectedCalls}</td>
-                    <td className="py-2 pr-3 tabular-nums text-[#E7A23A]">{ca.missedCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums">{ca.outboundCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums text-[#26A879] font-medium">{ca.answeredOutboundCalls}</td>
+                    <td className="py-2 pr-3 tabular-nums text-[#E7A23A]">{ca.missedOutboundCalls}</td>
                     <td className="py-2 pr-3 tabular-nums">{ca.busyCalls}</td>
                     <td className="py-2 pr-3 tabular-nums text-[#E15B63]">{ca.failedCalls}</td>
                     <td className="py-2 pr-3 tabular-nums font-medium">{formatTalkDuration(ca.totalTalkSeconds)}</td>

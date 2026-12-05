@@ -6,13 +6,7 @@ import { toast } from 'sonner';
 import { useStore } from '@/lib/store';
 import { Card, Avatar, cn } from '@/components/kit';
 
-const REPLIES = [
-  'Got it, thanks!',
-  'On it right now.',
-  'Sounds good — I will update the CRM.',
-  'Can we discuss this in the stand-up?',
-  'Great work team!',
-];
+const SEEN_KEY_PREFIX = 'aetherx_chat_seen_';
 
 export default function ChatView() {
   const store = useStore();
@@ -24,6 +18,16 @@ export default function ChatView() {
   const end = useRef<HTMLDivElement>(null);
 
   const me = state.session?.name || 'Aisha Khan';
+  const seenStorageKey = `${SEEN_KEY_PREFIX}${state.session?.id || 'anon'}`;
+  const [seenByChannel, setSeenByChannel] = useState<Record<string, string>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      return JSON.parse(localStorage.getItem(seenStorageKey) || '{}');
+    } catch {
+      return {};
+    }
+  });
+
   const defaultChannels = [
     { id: 'general', name: 'general', type: 'channel' },
     { id: 'sales', name: 'sales', type: 'channel' },
@@ -33,13 +37,35 @@ export default function ChatView() {
 
   const channels = (state.channels && state.channels.length > 0) ? state.channels : defaultChannels;
   const channel = channels.find((c: any) => c.id === ch) || channels[0] || defaultChannels[0];
-  const msgs = (state.messages || []).filter((m: any) => m.channelId === ch || m.channel === ch);
+  const allMessages = state.messages || [];
+  const msgs = allMessages.filter((m: any) => m.channelId === ch || m.channel === ch);
 
   useEffect(() => {
+    const nowIso = new Date().toISOString();
+    setSeenByChannel((prev) => {
+      const next = { ...prev, [ch]: nowIso };
+      try {
+        localStorage.setItem(seenStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
     end.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [msgs.length, ch]);
+  }, [msgs.length, ch, seenStorageKey]);
 
-  const post = (text: string, file?: string) => {
+  const getUnreadCount = (channelId: string) => {
+    if (channelId === ch) return 0;
+    const seenAt = seenByChannel[channelId] ? new Date(seenByChannel[channelId]).getTime() : 0;
+    return allMessages.filter((m: any) => {
+      const target = m.channelId || m.channel;
+      if (target !== channelId || m.author === me) return false;
+      const t = new Date(m.time || 0).getTime();
+      return t > seenAt;
+    }).length;
+  };
+
+  const post = async (text: string, file?: string) => {
     const newMsg = {
       channelId: ch,
       channel: ch,
@@ -48,22 +74,11 @@ export default function ChatView() {
       file: file || '',
       time: new Date().toISOString(),
     };
-    store.add('messages', newMsg);
-
-    // Simulated reply if channel or DM
-    setTimeout(() => {
-      const author =
-        channel.type === 'dm'
-          ? channel.name
-          : (state.employees || [])[0]?.name || 'Rohan Mehta';
-      store.add('messages', {
-        channelId: ch,
-        channel: ch,
-        author,
-        text: REPLIES[Math.floor(Math.random() * REPLIES.length)],
-        time: new Date().toISOString(),
-      });
-    }, 1200);
+    try {
+      await store.add('messages', newMsg);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to send message');
+    }
   };
 
   const send = (e: React.FormEvent) => {
@@ -108,7 +123,12 @@ export default function ChatView() {
             ) : (
               <Avatar name={c.name} size={20} />
             )}
-            <span className="truncate">{c.name}</span>
+            <span className="truncate flex-1">{c.name}</span>
+            {getUnreadCount(c.id) > 0 && (
+              <span className="ml-auto text-[10px] font-bold bg-brand text-white px-1.5 py-0.5 rounded-full tabular-nums">
+                {getUnreadCount(c.id)}
+              </span>
+            )}
           </button>
         ))}
     </div>
@@ -172,7 +192,12 @@ export default function ChatView() {
                     <p className="text-sm">
                       <span className="font-semibold text-[#1C2433]">{m.author}</span>{' '}
                       <span className="text-xs text-slate-400 ml-1">
-                        {new Date(m.time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(m.time).toLocaleTimeString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}{' '}
+                        IST
                       </span>
                     </p>
                     {m.text && <p className="text-sm text-slate-700 mt-0.5 leading-relaxed">{m.text}</p>}

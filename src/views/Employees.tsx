@@ -50,6 +50,59 @@ export default function EmployeesView() {
   const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'Caller', designation: 'Telecaller' });
   const [showPw, setShowPw] = useState(false);
   const [userLoading, setUserLoading] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<any | null>(null);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [showResetPw, setShowResetPw] = useState(false);
+
+  const isAdminOrDev = state.session?.role === 'Admin' || state.session?.role === 'Developer';
+
+  const openManageAccount = (emp: any) => {
+    setEditingAccount({
+      employeeId: emp.id,
+      userId: emp.userId || '',
+      currentEmail: emp.email || '',
+      newName: emp.name || '',
+      newEmail: emp.email || '',
+      status: emp.status || 'Active',
+      newPassword: '',
+      role: emp.role || 'Caller',
+    });
+    setShowResetPw(false);
+  };
+
+  const handleSaveManagedAccount = async () => {
+    if (!editingAccount) return;
+    setSavingAccount(true);
+    try {
+      const res = await fetch('/api/admin/manage-caller', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId: editingAccount.employeeId,
+          userId: editingAccount.userId,
+          currentEmail: editingAccount.currentEmail,
+          newName: editingAccount.newName,
+          newEmail: editingAccount.newEmail,
+          newPassword: editingAccount.newPassword || undefined,
+          status: editingAccount.status,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update account');
+      toast.success(`Updated ${data.user.name}`, {
+        description: data.passwordReset
+          ? 'Password reset & active sessions invalidated.'
+          : data.changes?.join(', '),
+      });
+      setEditingAccount(null);
+      setProf(null);
+      await store.refresh();
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setSavingAccount(false);
+    }
+  };
 
   const handleCreateUser = async () => {
     if (!userForm.name || !userForm.email || !userForm.password) {
@@ -444,6 +497,18 @@ export default function EmployeesView() {
               Joined {fmtDate(prof.joined)} · Open tasks:{' '}
               {(state.tasks || []).filter((t: any) => t.assignee === prof.name && t.status !== 'Done').length}
             </p>
+            {isAdminOrDev && (
+              <div className="flex justify-end pt-2 border-t border-[#E1E5ED]">
+                <Button
+                  size="sm"
+                  data-testid="manage-employee-account-btn"
+                  onClick={() => openManageAccount(prof)}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Edit Name / Reset Password
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Modal>
@@ -543,6 +608,81 @@ export default function EmployeesView() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(editingAccount)}
+        onClose={() => setEditingAccount(null)}
+        title="Manage Employee & Credentials"
+      >
+        {editingAccount && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#778196] bg-slate-50 p-3 rounded-lg">
+              Update display name, login email, status, or set a new password. Existing passwords are never displayed.
+              Resetting a password immediately invalidates active sessions for security.
+            </p>
+            <div>
+              <label className="block text-sm font-medium text-[#1C2433] mb-1">Display Name</label>
+              <input
+                data-testid="manage-caller-name"
+                className="w-full h-9 rounded-lg border border-[#E1E5ED] px-3 text-sm outline-none focus:border-brand transition-colors"
+                value={editingAccount.newName}
+                onChange={(e) => setEditingAccount((f: any) => ({ ...f, newName: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-[#1C2433] mb-1">Login Email</label>
+              <input
+                type="email"
+                data-testid="manage-caller-email"
+                className="w-full h-9 rounded-lg border border-[#E1E5ED] px-3 text-sm outline-none focus:border-brand transition-colors"
+                value={editingAccount.newEmail}
+                onChange={(e) => setEditingAccount((f: any) => ({ ...f, newEmail: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-[#1C2433] mb-1">Account Status</label>
+              <select
+                data-testid="manage-caller-status"
+                className="w-full h-9 rounded-lg border border-[#E1E5ED] px-3 text-sm outline-none focus:border-brand bg-white transition-colors"
+                value={editingAccount.status}
+                onChange={(e) => setEditingAccount((f: any) => ({ ...f, status: e.target.value }))}
+              >
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive (Blocks Login)</option>
+                <option value="Suspended">Suspended (Blocks Login)</option>
+                <option value="On Leave">On Leave</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-[#1C2433] mb-1">New Password (optional)</label>
+              <div className="relative">
+                <input
+                  type={showResetPw ? 'text' : 'password'}
+                  data-testid="manage-caller-password"
+                  className="w-full h-9 rounded-lg border border-[#E1E5ED] px-3 pr-10 text-sm outline-none focus:border-brand transition-colors"
+                  placeholder="Leave blank to keep existing password"
+                  value={editingAccount.newPassword}
+                  onChange={(e) => setEditingAccount((f: any) => ({ ...f, newPassword: e.target.value }))}
+                />
+                <button
+                  type="button"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  onClick={() => setShowResetPw((s) => !s)}
+                >
+                  {showResetPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setEditingAccount(null)}>Cancel</Button>
+              <Button onClick={handleSaveManagedAccount} disabled={savingAccount} data-testid="save-managed-caller-btn">
+                <KeyRound className="w-4 h-4" />
+                {savingAccount ? 'Saving…' : 'Save Changes'}
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

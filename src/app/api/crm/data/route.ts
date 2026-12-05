@@ -77,6 +77,30 @@ export async function GET() {
     ? (all.tasks || []).filter((t: any) => t.assignee === callerName || !t.assignee)
     : all.tasks || [];
 
+  // Private Admin <-> Caller DM channels with strict caller RBAC isolation
+  const baseChannels = (all.chatChannels || []).filter((c: any) => c.type !== 'dm');
+  const callerUsers = (all.authorisedUsers || []).filter((u: any) => u.role === 'Caller');
+  const callerDmChannels = callerUsers.map((u: any) => ({
+    id: `dm-admin-${u.id}`,
+    name: isCaller ? 'Admin (Direct)' : u.name,
+    type: 'dm',
+    targetUserId: u.id,
+  }));
+
+  const scopedChannels = isCaller
+    ? [...baseChannels, ...callerDmChannels.filter((c: any) => c.targetUserId === user.id)]
+    : [...baseChannels, ...callerDmChannels];
+
+  const myDmChannelId = `dm-admin-${user.id}`;
+  const scopedMessages = isCaller
+    ? (all.chatMessages || []).filter(
+        (m: any) =>
+          !String(m.channelId || m.channel || '').startsWith('dm-') ||
+          m.channelId === myDmChannelId ||
+          m.channel === myDmChannelId
+      )
+    : all.chatMessages || [];
+
   return NextResponse.json({
     session: user,
     brand,
@@ -94,8 +118,8 @@ export async function GET() {
     calls: scopedCalls,
     notes: all.notes || [],
     invoices: all.invoices || [],
-    channels: all.chatChannels || [],
-    messages: all.chatMessages || [],
+    channels: scopedChannels,
+    messages: scopedMessages,
     tickets: all.supportTickets || [],
     workflows: all.automationWorkflows || [],
     runs: all.workflowRuns || [],

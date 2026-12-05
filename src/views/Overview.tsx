@@ -35,9 +35,12 @@ import { useStore } from '@/lib/store';
 import {
   computeCallMetrics,
   computeCallerWiseAnalytics,
+  deriveLiveCallerStatus,
   formatTalkDuration,
   toIstDateKey,
 } from '@/lib/callAnalytics';
+import { AdminCallerDashboardModal } from '@/components/AdminCallerDashboardModal';
+import { CompanyLeadsModal } from '@/components/CompanyLeadsModal';
 import { getLeadCategory } from '@/lib/leadImport';
 import {
   Card,
@@ -64,6 +67,8 @@ export default function OverviewView() {
   const { state } = useStore();
   const [range, setRange] = useState('12M');
   const [selectedCaller, setSelectedCaller] = useState<string>('ALL');
+  const [activeCallerModal, setActiveCallerModal] = useState<any | null>(null);
+  const [activeCategoryModal, setActiveCategoryModal] = useState<string | null>(null);
 
   const isCaller = state.session?.role === 'Caller';
   const currentUserName = state.session?.name || '';
@@ -363,11 +368,11 @@ export default function OverviewView() {
           icon={TrendingUp}
         />
         <Stat
-          testid="stat-revenue"
-          label="Pipeline Value"
-          value={inr(revenueTotal > 0 ? revenueTotal : pipelineValue)}
-          hint={revenueTotal > 0 ? 'collected' : 'total deal value'}
-          icon={IndianRupee}
+          testid="stat-followups-due"
+          label="Follow-ups Due"
+          value={reminders.filter((r: any) => !r.done).length.toString()}
+          hint={`${reminders.filter((r: any) => r.done).length} completed`}
+          icon={Bell}
         />
         <Stat
           testid="stat-calls-today"
@@ -399,19 +404,93 @@ export default function OverviewView() {
         />
       </div>
 
+      {/* Individual Caller Performance Dashboards */}
+      <Card variant="clean" data-testid="admin-individual-callers">
+        <CardHead
+          title="Individual Caller Dashboards"
+          sub="Click any caller to inspect live status, inbound/outbound breakdown, hourly analytics & timeline"
+        />
+        <div className="px-5 pb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {employees
+            .filter((e: any) => e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller'))
+            .map((caller: any) => {
+              const callerCalls = rawCalls.filter(
+                (c: any) =>
+                  c.employeeId === caller.id ||
+                  c.employeeId === caller.userId ||
+                  c.agent === caller.name ||
+                  (caller.plivoNumber && c.callerNumber === caller.plivoNumber)
+              );
+              const live = deriveLiveCallerStatus(callerCalls);
+              const cm = computeCallMetrics(callerCalls);
+              const assignedCount = rawLeads.filter(
+                (l: any) => l.owner === caller.name || l.assignedCallerId === caller.id || l.assignedCallerId === caller.userId
+              ).length;
+              return (
+                <button
+                  key={caller.id}
+                  type="button"
+                  onClick={() => setActiveCallerModal(caller)}
+                  data-testid={`open-caller-dashboard-${caller.id}`}
+                  className="text-left p-4 rounded-2xl neu-surface hover:ring-2 hover:ring-brand/40 transition-all group"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Avatar name={caller.name} size={34} />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[#1C2433] truncate group-hover:text-brand">
+                          {caller.name}
+                        </p>
+                        <p className="text-[11px] text-[#778196] truncate">{caller.plivoNumber || caller.email}</p>
+                      </div>
+                    </div>
+                    <Badge tone={live.tone}>
+                      {live.label}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px] pt-2 border-t border-[#E1E5ED]">
+                    <div>
+                      <p className="text-[#778196]">Calls / Ans</p>
+                      <p className="font-semibold tabular-nums text-[#1C2433]">
+                        {cm.totalAttempts} / <span className="text-[#26A879]">{cm.connectedCalls}</span>
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#778196]">Talk Time</p>
+                      <p className="font-semibold tabular-nums text-[#1C2433]">
+                        {formatTalkDuration(cm.totalTalkSeconds)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#778196]">Leads</p>
+                      <p className="font-semibold tabular-nums text-[#1C2433]">{assignedCount}</p>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+        </div>
+      </Card>
+
       {/* Category-Wise Lead Counts & Caller-Wise Lead Allocations (Admin/Developer) */}
       <div className="grid lg:grid-cols-2 gap-4">
         <Card variant="clean" data-testid="admin-category-counts">
-          <CardHead title="Category-Wise Lead Counts" sub={`${categoryBreakdown.length} categories across ${totalLeads} leads`} />
+          <CardHead title="Category-Wise Lead Counts" sub={`${categoryBreakdown.length} categories across ${totalLeads} leads · Click a section to inspect`} />
           <div className="px-5 pb-5 max-h-56 overflow-auto divide-y divide-[#E1E5ED] text-xs">
             {categoryBreakdown.slice(0, 12).map(([cat, c]) => (
-              <div key={cat} className="py-2 flex items-center justify-between gap-2">
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCategoryModal(cat)}
+                data-testid={`open-category-${cat}`}
+                className="w-full py-2 px-1.5 -mx-1.5 rounded-lg hover:bg-[#EEF1F6]/80 flex items-center justify-between gap-2 text-left transition-colors"
+              >
                 <span className="font-medium text-[#1C2433] truncate">{cat}</span>
                 <span className="tabular-nums text-[#778196] shrink-0">
                   {c.total} total · <span className="text-[#26A879]">{c.assigned} assigned</span> ·{' '}
                   <span className="text-[#E7A23A]">{c.unassigned} unassigned</span>
                 </span>
-              </div>
+              </button>
             ))}
           </div>
         </Card>
@@ -458,7 +537,7 @@ export default function OverviewView() {
           }
         />
         <div className="px-5 pb-5 space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2.5 text-xs">
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Calls</p>
               <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-total-calls">
@@ -466,12 +545,24 @@ export default function OverviewView() {
               </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Outbound</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.outboundCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Inbound</p>
+              <p className="text-base font-bold tabular-nums text-[#0EA5E9] mt-0.5">{callMetrics.inboundCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Connected</p>
               <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{callMetrics.connectedCalls}</p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
-              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed</p>
-              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{callMetrics.missedCalls}</p>
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed Out</p>
+              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{callMetrics.missedOutboundCalls}</p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed In</p>
+              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.missedInboundCalls}</p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Busy</p>
@@ -480,10 +571,6 @@ export default function OverviewView() {
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Failed</p>
               <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.failedCalls}</p>
-            </div>
-            <div className="p-2.5 rounded-xl neu-surface">
-              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Unique Leads</p>
-              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.uniqueLeadsContacted}</p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Talk</p>
@@ -505,14 +592,14 @@ export default function OverviewView() {
                 <thead className="bg-[#F0F2F7]/80 text-[#778196] uppercase text-[10px] tracking-wider">
                   <tr>
                     <th className="px-3 py-2.5">Caller</th>
-                    <th className="px-3 py-2.5">Attempts</th>
+                    <th className="px-3 py-2.5">Out / In</th>
                     <th className="px-3 py-2.5">Connected</th>
-                    <th className="px-3 py-2.5">Missed</th>
+                    <th className="px-3 py-2.5">Miss Out</th>
+                    <th className="px-3 py-2.5">Miss In</th>
                     <th className="px-3 py-2.5">Busy</th>
                     <th className="px-3 py-2.5">Failed</th>
                     <th className="px-3 py-2.5">Talk-Time</th>
                     <th className="px-3 py-2.5">Avg Talk</th>
-                    <th className="px-3 py-2.5">Longest</th>
                     <th className="px-3 py-2.5">Today / Wk / Mo</th>
                   </tr>
                 </thead>
@@ -527,14 +614,16 @@ export default function OverviewView() {
                       )}
                     >
                       <td className="px-3 py-2.5 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
-                      <td className="px-3 py-2.5 tabular-nums font-medium">{ca.totalAttempts}</td>
+                      <td className="px-3 py-2.5 tabular-nums font-medium">
+                        {ca.outboundCalls} / <span className="text-[#0EA5E9]">{ca.inboundCalls}</span>
+                      </td>
                       <td className="px-3 py-2.5 tabular-nums text-[#26A879] font-medium">{ca.connectedCalls}</td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#E7A23A]">{ca.missedCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#E7A23A]">{ca.missedOutboundCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#E15B63]">{ca.missedInboundCalls}</td>
                       <td className="px-3 py-2.5 tabular-nums">{ca.busyCalls}</td>
                       <td className="px-3 py-2.5 tabular-nums text-[#E15B63]">{ca.failedCalls}</td>
                       <td className="px-3 py-2.5 tabular-nums font-medium">{formatTalkDuration(ca.totalTalkSeconds)}</td>
                       <td className="px-3 py-2.5 tabular-nums">{formatTalkDuration(ca.avgTalkSeconds)}</td>
-                      <td className="px-3 py-2.5 tabular-nums">{formatTalkDuration(ca.longestCallSeconds)}</td>
                       <td className="px-3 py-2.5 tabular-nums text-[#778196] whitespace-nowrap">
                         {ca.callsToday} / {ca.callsThisWeek} / {ca.callsThisMonth}
                       </td>
@@ -976,6 +1065,25 @@ export default function OverviewView() {
           </div>
         </Card>
       </div>
+
+      <AdminCallerDashboardModal
+        open={Boolean(activeCallerModal)}
+        onClose={() => setActiveCallerModal(null)}
+        caller={activeCallerModal}
+        allLeads={rawLeads}
+        allCalls={rawCalls}
+        employees={employees}
+        reminders={reminders}
+      />
+
+      <CompanyLeadsModal
+        open={Boolean(activeCategoryModal)}
+        onClose={() => setActiveCategoryModal(null)}
+        category={activeCategoryModal}
+        allLeads={rawLeads}
+        allCalls={rawCalls}
+        reminders={reminders}
+      />
     </div>
   );
 }

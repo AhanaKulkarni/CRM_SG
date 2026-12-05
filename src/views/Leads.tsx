@@ -429,7 +429,7 @@ export function LeadsView() {
   const open = leads.filter((l: any) => !closedStatuses.includes(l.status));
   const wonThisMonth = leads.filter((l: any) => ['Won', 'Converted'].includes(l.status)).length;
   const highPriority = open.filter((l: any) => l.priority === 'High').length;
-  const pipelineValue = open.reduce((a: number, l: any) => a + Number(l.value || 0), 0);
+  const contactedCount = leads.filter((l: any) => l.status && l.status !== 'New' && l.status !== 'Pending').length;
 
   const cols = [
     {
@@ -574,7 +574,7 @@ export function LeadsView() {
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4 stagger">
         <Stat label="Open leads" value={open.length} />
-        <Stat label="Pipeline value" value={inr(pipelineValue)} />
+        <Stat label="Contacted leads" value={contactedCount} hint="progressed beyond New" />
         <Stat label="Won this month" value={wonThisMonth} hint="deals won" />
         <Stat label="High priority" value={highPriority} hint="need attention" />
       </div>

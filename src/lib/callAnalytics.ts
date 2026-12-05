@@ -95,6 +95,12 @@ export function getCallIstDate(c: any): string {
 
 export interface CallMetricsSummary {
   totalAttempts: number;
+  inboundCalls: number;
+  outboundCalls: number;
+  answeredInboundCalls: number;
+  answeredOutboundCalls: number;
+  missedInboundCalls: number;
+  missedOutboundCalls: number;
   connectedCalls: number;
   missedCalls: number;
   busyCalls: number;
@@ -113,6 +119,12 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
   const weekAgoIst = toIstDateKey(new Date(now.getTime() - 6 * 86400_000));
   const monthPrefixIst = todayIst.slice(0, 7);
 
+  let inboundCalls = 0;
+  let outboundCalls = 0;
+  let answeredInboundCalls = 0;
+  let answeredOutboundCalls = 0;
+  let missedInboundCalls = 0;
+  let missedOutboundCalls = 0;
   let connectedCalls = 0;
   let missedCalls = 0;
   let busyCalls = 0;
@@ -127,19 +139,32 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
 
   for (const c of calls) {
     const tr = String(c?.technicalResult || '').toLowerCase();
+    const isInbound = String(c?.direction || '').toLowerCase() === 'inbound';
     const talkSec = getConnectedTalkSeconds(c);
+    const connected = isConnectedCall(c);
 
-    if (isConnectedCall(c)) {
+    if (isInbound) inboundCalls++;
+    else outboundCalls++;
+
+    if (connected) {
       connectedCalls++;
+      if (isInbound) answeredInboundCalls++;
+      else answeredOutboundCalls++;
       totalTalkSeconds += talkSec;
       if (talkSec > longestCallSeconds) longestCallSeconds = talkSec;
     } else if (tr === 'busy') {
       busyCalls++;
+      if (isInbound) missedInboundCalls++;
+      else missedOutboundCalls++;
     } else if (tr === 'failed') {
       failedCalls++;
+      if (isInbound) missedInboundCalls++;
+      else missedOutboundCalls++;
     } else {
-      // No Answer, Rejected, Unavailable, Ringing, Initiated
+      // No Answer, Rejected, Unavailable, Ringing, Initiated, Cancelled
       missedCalls++;
+      if (isInbound) missedInboundCalls++;
+      else missedOutboundCalls++;
     }
 
     const leadKey =
@@ -159,6 +184,12 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
 
   return {
     totalAttempts: calls.length,
+    inboundCalls,
+    outboundCalls,
+    answeredInboundCalls,
+    answeredOutboundCalls,
+    missedInboundCalls,
+    missedOutboundCalls,
     connectedCalls,
     missedCalls,
     busyCalls,
@@ -171,6 +202,85 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
     callsThisWeek,
     callsThisMonth,
   };
+}
+
+export interface HourlyCallBucket {
+  hourLabel: string;
+  hour: number;
+  total: number;
+  inbound: number;
+  outbound: number;
+  answered: number;
+  missed: number;
+  talkSeconds: number;
+}
+
+export function computeHourlyCallAnalytics(calls: any[]): HourlyCallBucket[] {
+  const buckets: HourlyCallBucket[] = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    hourLabel: `${String(hour).padStart(2, '0')}:00`,
+    total: 0,
+    inbound: 0,
+    outbound: 0,
+    answered: 0,
+    missed: 0,
+    talkSeconds: 0,
+  }));
+
+  for (const c of calls) {
+    const d = parseUtcTimestamp(c?.startTime || c?.timestamp || c?.createdAt || c?.date);
+    if (!d) continue;
+    const hourStr = new Intl.DateTimeFormat('en-GB', {
+      timeZone: IST_TIMEZONE,
+      hour: '2-digit',
+      hour12: false,
+    }).format(d);
+    const hour = Math.max(0, Math.min(23, Number(hourStr) || 0));
+    const b = buckets[hour];
+    b.total++;
+    const isInbound = String(c?.direction || '').toLowerCase() === 'inbound';
+    if (isInbound) b.inbound++;
+    else b.outbound++;
+
+    if (isConnectedCall(c)) {
+      b.answered++;
+      b.talkSeconds += getConnectedTalkSeconds(c);
+    } else {
+      b.missed++;
+    }
+  }
+
+  return buckets;
+}
+
+export function deriveLiveCallerStatus(callerCalls: any[]): {
+  label: string;
+  tone: 'success' | 'warning' | 'danger' | 'info' | 'neutral';
+  lastActivityAt: string;
+} {
+  if (!callerCalls || callerCalls.length === 0) {
+    return { label: 'Available · Not on call', tone: 'neutral', lastActivityAt: '' };
+  }
+  const sorted = [...callerCalls].sort((a, b) => {
+    const tA = parseUtcTimestamp(a.endTime || a.startTime || a.timestamp || a.createdAt || a.date)?.getTime() || 0;
+    const tB = parseUtcTimestamp(b.endTime || b.startTime || b.timestamp || b.createdAt || b.date)?.getTime() || 0;
+    return tB - tA;
+  });
+  const latest = sorted[0];
+  const lastActivityAt = latest.endTime || latest.startTime || latest.timestamp || latest.createdAt || '';
+  const ageMs = Date.now() - (parseUtcTimestamp(latest.startTime || lastActivityAt)?.getTime() || 0);
+  const tr = String(latest.technicalResult || '').toLowerCase();
+
+  // Only treat Initiated / Ringing / Answered without endTime as live if within last 10 minutes
+  if (ageMs < 10 * 60_000 && !latest.endTime) {
+    if (tr === 'ringing') return { label: 'Ringing', tone: 'warning', lastActivityAt };
+    if (tr === 'initiated') return { label: 'Call connecting', tone: 'info', lastActivityAt };
+    if (tr === 'answered/connected') return { label: 'Currently on call', tone: 'success', lastActivityAt };
+  }
+  if (tr === 'busy') return { label: 'Not on call · Last: Busy', tone: 'warning', lastActivityAt };
+  if (tr === 'failed') return { label: 'Not on call · Last: Failed', tone: 'danger', lastActivityAt };
+  if (isConnectedCall(latest)) return { label: 'Available · Last: Completed', tone: 'success', lastActivityAt };
+  return { label: `Available · Last: ${latest.technicalResult || 'Idle'}`, tone: 'neutral', lastActivityAt };
 }
 
 export function computeCallerWiseAnalytics(calls: any[], callerNames: string[], now = new Date()) {
