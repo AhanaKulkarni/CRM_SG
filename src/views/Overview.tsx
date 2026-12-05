@@ -35,8 +35,17 @@ import { useStore } from '@/lib/store';
 import {
   computeCallMetrics,
   computeCallerWiseAnalytics,
+  computeDailyCallBreakdown,
+  computeHourlyCallAnalytics,
+  DateFilterPreset,
+  deduplicateCalls,
   deriveLiveCallerStatus,
+  filterCallsByDateBounds,
+  formatIstDateOnly,
+  formatIstTimeOnly,
   formatTalkDuration,
+  getConnectedTalkSeconds,
+  resolveDateFilterBounds,
   toIstDateKey,
 } from '@/lib/callAnalytics';
 import { AdminCallerDashboardModal } from '@/components/AdminCallerDashboardModal';
@@ -68,6 +77,9 @@ export default function OverviewView() {
   const { state } = useStore();
   const [range, setRange] = useState('12M');
   const [selectedCaller, setSelectedCaller] = useState<string>('ALL');
+  const [callDatePreset, setCallDatePreset] = useState<DateFilterPreset>('today');
+  const [callCustomStart, setCallCustomStart] = useState<string>(() => toIstDateKey(new Date()));
+  const [callCustomEnd, setCallCustomEnd] = useState<string>(() => toIstDateKey(new Date()));
   const [activeCallerModal, setActiveCallerModal] = useState<any | null>(null);
   const [activeCategoryModal, setActiveCategoryModal] = useState<string | null>(null);
 
@@ -117,20 +129,48 @@ export default function OverviewView() {
   const next7DaysIso = toIstDateKey(new Date(Date.now() + 7 * 864e5));
   const upcomingMeetings = events.filter((e: any) => e.date >= todayIso && e.date <= next7DaysIso);
 
+  const callDateBounds = useMemo(
+    () => resolveDateFilterBounds(callDatePreset, callCustomStart, callCustomEnd),
+    [callDatePreset, callCustomStart, callCustomEnd]
+  );
+  const dateFilteredCalls = useMemo(
+    () => filterCallsByDateBounds(calls, callDateBounds),
+    [calls, callDateBounds]
+  );
   const visibleCalls = useMemo(
-    () => (selectedCaller === 'ALL' ? calls : calls.filter((c: any) => c.agent === selectedCaller)),
-    [calls, selectedCaller]
+    () =>
+      selectedCaller === 'ALL'
+        ? dateFilteredCalls
+        : dateFilteredCalls.filter((c: any) => String(c.agent || '').trim() === selectedCaller),
+    [dateFilteredCalls, selectedCaller]
   );
   const callMetrics = useMemo(() => computeCallMetrics(visibleCalls), [visibleCalls]);
+  const allTimeMetrics = useMemo(() => computeCallMetrics(deduplicateCalls(calls)), [calls]);
   const callerNames = useMemo(
-    () => employees.map((e: any) => e.name).filter(Boolean),
+    () =>
+      employees
+        .filter((e: any) => e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller'))
+        .map((e: any) => e.name)
+        .filter(Boolean),
     [employees]
   );
   const callerAnalytics = useMemo(
-    () => computeCallerWiseAnalytics(calls, callerNames),
-    [calls, callerNames]
+    () => computeCallerWiseAnalytics(dateFilteredCalls, callerNames),
+    [dateFilteredCalls, callerNames]
   );
-  const callsToday = callMetrics.callsToday;
+  const displayedCallerAnalytics = useMemo(
+    () =>
+      selectedCaller === 'ALL'
+        ? callerAnalytics
+        : callerAnalytics.filter((ca) => ca.callerName === selectedCaller),
+    [callerAnalytics, selectedCaller]
+  );
+  const hourlyCallBuckets = useMemo(() => computeHourlyCallAnalytics(visibleCalls), [visibleCalls]);
+  const dailyCallBuckets = useMemo(
+    () => (callDateBounds.isMultiDay ? computeDailyCallBreakdown(visibleCalls) : []),
+    [visibleCalls, callDateBounds.isMultiDay]
+  );
+  const callsToday = allTimeMetrics.callsToday;
   const followUpsDueCount = useMemo(() => {
     const remDue = reminders.filter(
       (r: any) => !r.done && (!isCaller || r.owner === currentUserName) && (!r.due || r.due <= todayIso)
@@ -510,25 +550,62 @@ export default function OverviewView() {
         </Card>
       </div>
 
-      {/* Consolidated Organisation & Caller-Wise Call Analytics */}
+      {/* Consolidated Organisation & Caller-Wise Call Analytics (Date-Filtered IST) */}
       <Card variant="clean" data-testid="consolidated-call-analytics">
         <CardHead
           title="Call & Talk-Time Analytics (IST)"
           sub={
             selectedCaller === 'ALL'
-              ? `Consolidated across all callers · ${callMetrics.uniqueLeadsContacted} unique leads contacted`
-              : `Filtered for ${selectedCaller} · ${callMetrics.uniqueLeadsContacted} unique leads contacted`
+              ? `${callDateBounds.label} · All Callers · ${callMetrics.uniqueLeadsContacted} unique leads contacted`
+              : `${callDateBounds.label} · ${selectedCaller} · ${callMetrics.uniqueLeadsContacted} unique leads contacted`
           }
           right={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter calls by date"
+                data-testid="overview-date-filter"
+                value={callDatePreset}
+                onChange={(e) => setCallDatePreset(e.target.value as DateFilterPreset)}
+                className="h-8 rounded-lg neu-inset px-2.5 text-xs font-medium text-[#1C2433] outline-none"
+              >
+                <option value="today">Today</option>
+                <option value="tomorrow">Tomorrow</option>
+                <option value="yesterday">Yesterday</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="custom">Custom Date Range</option>
+              </select>
+
+              {callDatePreset === 'custom' && (
+                <div className="flex items-center gap-1.5" data-testid="overview-custom-date-inputs">
+                  <input
+                    type="date"
+                    aria-label="Start date"
+                    data-testid="overview-custom-start"
+                    value={callCustomStart}
+                    onChange={(e) => setCallCustomStart(e.target.value)}
+                    className="h-8 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                  />
+                  <span className="text-[11px] text-[#778196]">to</span>
+                  <input
+                    type="date"
+                    aria-label="End date"
+                    data-testid="overview-custom-end"
+                    value={callCustomEnd}
+                    onChange={(e) => setCallCustomEnd(e.target.value)}
+                    className="h-8 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                  />
+                </div>
+              )}
+
               <select
                 aria-label="Filter calls by caller"
                 data-testid="overview-caller-filter"
                 value={selectedCaller}
                 onChange={(e) => setSelectedCaller(e.target.value)}
-                className="h-8 rounded-lg neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                className="h-8 rounded-lg neu-inset px-2.5 text-xs font-medium text-[#1C2433] outline-none"
               >
-                <option value="ALL">All Callers ({calls.length})</option>
+                <option value="ALL">All Callers ({dateFilteredCalls.length})</option>
                 {callerAnalytics.map((ca) => (
                   <option key={ca.callerName} value={ca.callerName}>
                     {ca.callerName} ({ca.totalAttempts})
@@ -538,7 +615,8 @@ export default function OverviewView() {
             </div>
           }
         />
-        <div className="px-5 pb-5 space-y-4">
+        <div className="px-5 pb-5 space-y-5">
+          {/* Filtered Calling KPIs */}
           <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2.5 text-xs">
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Calls</p>
@@ -548,65 +626,78 @@ export default function OverviewView() {
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Outbound</p>
-              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.outboundCalls}</p>
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-outbound-calls">
+                {callMetrics.outboundCalls}
+              </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Inbound</p>
-              <p className="text-base font-bold tabular-nums text-[#0EA5E9] mt-0.5">{callMetrics.inboundCalls}</p>
+              <p className="text-base font-bold tabular-nums text-[#0EA5E9] mt-0.5" data-testid="admin-inbound-calls">
+                {callMetrics.inboundCalls}
+              </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
-              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Connected</p>
-              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5">{callMetrics.connectedCalls}</p>
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Ans Out</p>
+              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5" data-testid="admin-ans-outbound">
+                {callMetrics.answeredOutboundCalls}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Ans In</p>
+              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5" data-testid="admin-ans-inbound">
+                {callMetrics.answeredInboundCalls}
+              </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed Out</p>
-              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5">{callMetrics.missedOutboundCalls}</p>
+              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5" data-testid="admin-missed-outbound">
+                {callMetrics.missedOutboundCalls}
+              </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Missed In</p>
-              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.missedInboundCalls}</p>
-            </div>
-            <div className="p-2.5 rounded-xl neu-surface">
-              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Busy</p>
-              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">{callMetrics.busyCalls}</p>
+              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5" data-testid="admin-missed-inbound">
+                {callMetrics.missedInboundCalls}
+              </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Failed</p>
-              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5">{callMetrics.failedCalls}</p>
+              <p className="text-base font-bold tabular-nums text-[#E15B63] mt-0.5" data-testid="admin-failed-calls">
+                {callMetrics.failedCalls}
+              </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Talk</p>
-              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-total-talk">
                 {formatTalkDuration(callMetrics.totalTalkSeconds)}
               </p>
             </div>
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Avg Talk</p>
-              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5">
+              <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-avg-talk">
                 {formatTalkDuration(callMetrics.avgTalkSeconds)}
               </p>
             </div>
           </div>
 
-          {callerAnalytics.length > 0 && (
+          {/* Caller-Wise Performance for Selected Date Range */}
+          {displayedCallerAnalytics.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-[#E1E5ED]">
-              <table className="w-full text-xs text-left">
+              <table className="w-full text-xs text-left" data-testid="admin-caller-performance-table">
                 <thead className="bg-[#F0F2F7]/80 text-[#778196] uppercase text-[10px] tracking-wider">
                   <tr>
                     <th className="px-3 py-2.5">Caller</th>
+                    <th className="px-3 py-2.5">Total</th>
                     <th className="px-3 py-2.5">Out / In</th>
-                    <th className="px-3 py-2.5">Connected</th>
-                    <th className="px-3 py-2.5">Miss Out</th>
-                    <th className="px-3 py-2.5">Miss In</th>
-                    <th className="px-3 py-2.5">Busy</th>
+                    <th className="px-3 py-2.5">Ans Out / In</th>
+                    <th className="px-3 py-2.5">Miss Out / In</th>
                     <th className="px-3 py-2.5">Failed</th>
                     <th className="px-3 py-2.5">Talk-Time</th>
                     <th className="px-3 py-2.5">Avg Talk</th>
-                    <th className="px-3 py-2.5">Today / Wk / Mo</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E1E5ED]">
-                  {callerAnalytics.map((ca) => (
+                  {displayedCallerAnalytics.map((ca) => (
                     <tr
                       key={ca.callerName}
                       onClick={() => setSelectedCaller((prev) => (prev === ca.callerName ? 'ALL' : ca.callerName))}
@@ -616,25 +707,203 @@ export default function OverviewView() {
                       )}
                     >
                       <td className="px-3 py-2.5 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
+                      <td className="px-3 py-2.5 tabular-nums font-medium">{ca.totalAttempts}</td>
                       <td className="px-3 py-2.5 tabular-nums font-medium">
                         {ca.outboundCalls} / <span className="text-[#0EA5E9]">{ca.inboundCalls}</span>
                       </td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#26A879] font-medium">{ca.connectedCalls}</td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#E7A23A]">{ca.missedOutboundCalls}</td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#E15B63]">{ca.missedInboundCalls}</td>
-                      <td className="px-3 py-2.5 tabular-nums">{ca.busyCalls}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-[#26A879] font-medium">
+                        {ca.answeredOutboundCalls} / {ca.answeredInboundCalls}
+                      </td>
+                      <td className="px-3 py-2.5 tabular-nums">
+                        <span className="text-[#E7A23A]">{ca.missedOutboundCalls}</span> /{' '}
+                        <span className="text-[#E15B63]">{ca.missedInboundCalls}</span>
+                      </td>
                       <td className="px-3 py-2.5 tabular-nums text-[#E15B63]">{ca.failedCalls}</td>
                       <td className="px-3 py-2.5 tabular-nums font-medium">{formatTalkDuration(ca.totalTalkSeconds)}</td>
                       <td className="px-3 py-2.5 tabular-nums">{formatTalkDuration(ca.avgTalkSeconds)}</td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#778196] whitespace-nowrap">
-                        {ca.callsToday} / {ca.callsThisWeek} / {ca.callsThisMonth}
-                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+
+          {/* Hourly Breakdown (Inbound vs Outbound & Answered vs Missed) */}
+          <div className="grid lg:grid-cols-2 gap-4">
+            <div className="p-3.5 rounded-xl border border-[#E1E5ED] bg-white/60" data-testid="admin-hourly-breakdown">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-semibold text-[#1C2433]">Hourly Breakdown (IST)</p>
+                <span className="text-[11px] text-[#778196]">Answered vs Missed · {visibleCalls.length} calls</span>
+              </div>
+              <div className="h-44">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={hourlyCallBuckets}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART.grid} vertical={false} />
+                    <XAxis dataKey="hourLabel" tick={CHART.axis} axisLine={false} tickLine={false} interval={2} />
+                    <YAxis tick={CHART.axis} axisLine={false} tickLine={false} allowDecimals={false} />
+                    <Tooltip contentStyle={CHART.tooltip as React.CSSProperties} />
+                    <Bar dataKey="answered" name="Answered" stackId="a" fill="#26A879" radius={[2, 2, 0, 0]} />
+                    <Bar dataKey="missed" name="Missed/Other" stackId="a" fill="#E7A23A" radius={[2, 2, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-[#E1E5ED] bg-white/60" data-testid="admin-hourly-direction">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs font-semibold text-[#1C2433]">Hourly Inbound vs Outbound (IST)</p>
+                <span className="text-[11px] text-[#778196]">Talk-time: {formatTalkDuration(callMetrics.totalTalkSeconds)}</span>
+              </div>
+              <div className="h-44">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={hourlyCallBuckets}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART.grid} vertical={false} />
+                    <XAxis dataKey="hourLabel" tick={CHART.axis} axisLine={false} tickLine={false} interval={2} />
+                    <YAxis tick={CHART.axis} axisLine={false} tickLine={false} allowDecimals={false} />
+                    <Tooltip contentStyle={CHART.tooltip as React.CSSProperties} />
+                    <Bar dataKey="outbound" name="Outbound" stackId="d" fill="#6965ED" radius={[2, 2, 0, 0]} />
+                    <Bar dataKey="inbound" name="Inbound" stackId="d" fill="#0EA5E9" radius={[2, 2, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          {/* Multi-Day Daily Breakdown */}
+          {callDateBounds.isMultiDay && (
+            <div className="rounded-xl border border-[#E1E5ED] overflow-hidden" data-testid="admin-daily-breakdown">
+              <div className="px-3.5 py-2.5 bg-[#F0F2F7]/80 flex items-center justify-between border-b border-[#E1E5ED]">
+                <p className="text-xs font-semibold text-[#1C2433]">Daily Breakdown ({callDateBounds.startIst} to {callDateBounds.endIst})</p>
+                <span className="text-[11px] text-[#778196]">{dailyCallBuckets.length} active day(s)</span>
+              </div>
+              {dailyCallBuckets.length === 0 ? (
+                <p className="px-3.5 py-4 text-xs text-[#778196] text-center">No calls recorded in this date range.</p>
+              ) : (
+                <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#F8FAFC] text-[#778196] uppercase text-[10px] tracking-wider sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2">Date (IST)</th>
+                        <th className="px-3 py-2">Total</th>
+                        <th className="px-3 py-2">Outbound</th>
+                        <th className="px-3 py-2">Inbound</th>
+                        <th className="px-3 py-2">Ans Out / In</th>
+                        <th className="px-3 py-2">Miss Out / In</th>
+                        <th className="px-3 py-2">Failed</th>
+                        <th className="px-3 py-2">Talk-Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E1E5ED]">
+                      {dailyCallBuckets.map((d) => (
+                        <tr key={d.dateIst} className="hover:bg-[#EEF1F6]/60">
+                          <td className="px-3 py-2 font-semibold text-[#1C2433] whitespace-nowrap">{d.dateIst}</td>
+                          <td className="px-3 py-2 tabular-nums font-medium">{d.total}</td>
+                          <td className="px-3 py-2 tabular-nums">{d.outbound}</td>
+                          <td className="px-3 py-2 tabular-nums text-[#0EA5E9]">{d.inbound}</td>
+                          <td className="px-3 py-2 tabular-nums text-[#26A879]">
+                            {d.answeredOutbound} / {d.answeredInbound}
+                          </td>
+                          <td className="px-3 py-2 tabular-nums">
+                            <span className="text-[#E7A23A]">{d.missedOutbound}</span> /{' '}
+                            <span className="text-[#E15B63]">{d.missedInbound}</span>
+                          </td>
+                          <td className="px-3 py-2 tabular-nums text-[#E15B63]">{d.failed}</td>
+                          <td className="px-3 py-2 tabular-nums font-medium">{formatTalkDuration(d.talkSeconds)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Detailed Call Records Table */}
+          <div className="rounded-xl border border-[#E1E5ED] overflow-hidden" data-testid="admin-detailed-call-records">
+            <div className="px-3.5 py-2.5 bg-[#F0F2F7]/80 flex items-center justify-between border-b border-[#E1E5ED]">
+              <p className="text-xs font-semibold text-[#1C2433]">
+                Detailed Call Records ({visibleCalls.length})
+              </p>
+              <span className="text-[11px] text-[#778196]">All timestamps in Asia/Kolkata (IST)</span>
+            </div>
+            {visibleCalls.length === 0 ? (
+              <p className="px-3.5 py-6 text-xs text-[#778196] text-center">
+                No call records found for {callDateBounds.label}
+                {selectedCaller !== 'ALL' ? ` (${selectedCaller})` : ''}.
+              </p>
+            ) : (
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F8FAFC] text-[#778196] uppercase text-[10px] tracking-wider sticky top-0 z-10">
+                    <tr>
+                      <th className="px-3 py-2">Caller</th>
+                      <th className="px-3 py-2">Lead</th>
+                      <th className="px-3 py-2">Phone</th>
+                      <th className="px-3 py-2">Direction</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Time (IST)</th>
+                      <th className="px-3 py-2">Talk-Time</th>
+                      <th className="px-3 py-2">Outcome</th>
+                      <th className="px-3 py-2">Recording</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E1E5ED]">
+                    {visibleCalls.slice(0, 100).map((c: any) => {
+                      const isIn = String(c.direction || '').toLowerCase() === 'inbound';
+                      const talkSec = getConnectedTalkSeconds(c);
+                      return (
+                        <tr key={c.id || c.plivoCallUuid} className="hover:bg-[#EEF1F6]/60">
+                          <td className="px-3 py-2 font-medium text-[#1C2433] whitespace-nowrap">{c.agent || '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {c.leadId ? (
+                              <Link
+                                href={`/app/leads/${c.leadId}`}
+                                className="text-brand font-medium hover:underline inline-flex items-center gap-1"
+                              >
+                                {c.contact || 'View Lead'}
+                                <ArrowUpRight className="w-3 h-3" />
+                              </Link>
+                            ) : (
+                              <span>{c.contact || '—'}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 tabular-nums text-[#778196] whitespace-nowrap">{c.phone || '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <Badge tone={isIn ? 'info' : 'neutral'}>{isIn ? 'Inbound' : 'Outbound'}</Badge>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">{c.technicalResult || '—'}</td>
+                          <td className="px-3 py-2 tabular-nums whitespace-nowrap">{formatIstDateOnly(c)}</td>
+                          <td className="px-3 py-2 tabular-nums whitespace-nowrap">{formatIstTimeOnly(c)}</td>
+                          <td className="px-3 py-2 tabular-nums font-medium whitespace-nowrap">
+                            {formatTalkDuration(talkSec)}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">{c.disposition || '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {c.recordingUrl ? (
+                              <div className="flex items-center gap-2">
+                                <audio controls preload="none" src={c.recordingUrl} className="h-7 w-36" />
+                                <a
+                                  href={c.recordingUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-brand hover:underline text-[11px]"
+                                >
+                                  Open
+                                </a>
+                              </div>
+                            ) : (
+                              <span className="text-[#778196]">Unavailable</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       </Card>
 

@@ -299,3 +299,174 @@ export function computeCallerWiseAnalytics(calls: any[], callerNames: string[], 
     };
   });
 }
+
+export type DateFilterPreset = 'today' | 'tomorrow' | 'yesterday' | '7d' | '30d' | 'custom';
+
+export interface DateRangeBounds {
+  startIst: string;
+  endIst: string;
+  isMultiDay: boolean;
+  label: string;
+}
+
+export function deduplicateCalls(calls: any[]): any[] {
+  const byKey = new Map<string, any>();
+  for (const c of calls || []) {
+    if (!c) continue;
+    const key = String(c.plivoCallUuid || c.callUuid || c.id || '');
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, c);
+      continue;
+    }
+    const score = (x: any) =>
+      (x.endTime ? 4 : 0) +
+      (Number(x.duration || 0) > 0 ? 2 : 0) +
+      (x.recordingUrl ? 2 : 0) +
+      (x.disposition ? 1 : 0);
+    if (score(c) >= score(prev)) {
+      byKey.set(key, c);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+export function resolveDateFilterBounds(
+  preset: DateFilterPreset,
+  customStart?: string,
+  customEnd?: string,
+  now = new Date()
+): DateRangeBounds {
+  const todayIst = toIstDateKey(now);
+  const yesterdayIst = toIstDateKey(new Date(now.getTime() - 86400_000));
+  const tomorrowIst = toIstDateKey(new Date(now.getTime() + 86400_000));
+  const d7Ist = toIstDateKey(new Date(now.getTime() - 6 * 86400_000));
+  const d30Ist = toIstDateKey(new Date(now.getTime() - 29 * 86400_000));
+
+  let startIst = todayIst;
+  let endIst = todayIst;
+  let label = `Today (${todayIst})`;
+
+  if (preset === 'tomorrow') {
+    startIst = tomorrowIst;
+    endIst = tomorrowIst;
+    label = `Tomorrow (${tomorrowIst})`;
+  } else if (preset === 'yesterday') {
+    startIst = yesterdayIst;
+    endIst = yesterdayIst;
+    label = `Yesterday (${yesterdayIst})`;
+  } else if (preset === '7d') {
+    startIst = d7Ist;
+    endIst = todayIst;
+    label = `Last 7 Days (${d7Ist} to ${todayIst})`;
+  } else if (preset === '30d') {
+    startIst = d30Ist;
+    endIst = todayIst;
+    label = `Last 30 Days (${d30Ist} to ${todayIst})`;
+  } else if (preset === 'custom') {
+    const s = (customStart || todayIst).slice(0, 10);
+    const e = (customEnd || s).slice(0, 10);
+    startIst = s <= e ? s : e;
+    endIst = s <= e ? e : s;
+    label = startIst === endIst ? startIst : `${startIst} to ${endIst}`;
+  }
+
+  return {
+    startIst,
+    endIst,
+    isMultiDay: startIst !== endIst,
+    label,
+  };
+}
+
+export function filterCallsByDateBounds(calls: any[], bounds: { startIst: string; endIst: string }): any[] {
+  return deduplicateCalls(calls)
+    .filter((c: any) => {
+      const dt = getCallIstDate(c);
+      if (!dt) return false;
+      return dt >= bounds.startIst && dt <= bounds.endIst;
+    })
+    .sort((a: any, b: any) => {
+      const tA = parseUtcTimestamp(a.startTime || a.timestamp || a.createdAt || a.date)?.getTime() || 0;
+      const tB = parseUtcTimestamp(b.startTime || b.timestamp || b.createdAt || b.date)?.getTime() || 0;
+      return tB - tA;
+    });
+}
+
+export function formatIstDateOnly(c: any): string {
+  const d = parseUtcTimestamp(c?.startTime || c?.timestamp || c?.createdAt);
+  if (!d) return getCallIstDate(c) || '—';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST_TIMEZONE,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function formatIstTimeOnly(c: any): string {
+  const d = parseUtcTimestamp(c?.startTime || c?.timestamp || c?.createdAt);
+  if (!d) return '—';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).format(d);
+}
+
+export interface DailyCallBucket {
+  dateIst: string;
+  total: number;
+  inbound: number;
+  outbound: number;
+  answeredInbound: number;
+  answeredOutbound: number;
+  missedInbound: number;
+  missedOutbound: number;
+  failed: number;
+  talkSeconds: number;
+}
+
+export function computeDailyCallBreakdown(calls: any[]): DailyCallBucket[] {
+  const map = new Map<string, DailyCallBucket>();
+  for (const c of calls) {
+    const dateIst = getCallIstDate(c);
+    if (!dateIst) continue;
+    let b = map.get(dateIst);
+    if (!b) {
+      b = {
+        dateIst,
+        total: 0,
+        inbound: 0,
+        outbound: 0,
+        answeredInbound: 0,
+        answeredOutbound: 0,
+        missedInbound: 0,
+        missedOutbound: 0,
+        failed: 0,
+        talkSeconds: 0,
+      };
+      map.set(dateIst, b);
+    }
+    b.total++;
+    const isInbound = String(c?.direction || '').toLowerCase() === 'inbound';
+    const tr = String(c?.technicalResult || '').toLowerCase();
+    const connected = isConnectedCall(c);
+    if (isInbound) b.inbound++;
+    else b.outbound++;
+
+    if (connected) {
+      if (isInbound) b.answeredInbound++;
+      else b.answeredOutbound++;
+      b.talkSeconds += getConnectedTalkSeconds(c);
+    } else {
+      if (isInbound) b.missedInbound++;
+      else b.missedOutbound++;
+      if (tr === 'failed') b.failed++;
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.dateIst.localeCompare(a.dateIst));
+}
