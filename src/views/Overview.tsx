@@ -30,6 +30,8 @@ import {
   Plus,
   PhoneCall,
   Bell,
+  Play,
+  X,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import {
@@ -82,6 +84,7 @@ export default function OverviewView() {
   const [callCustomEnd, setCallCustomEnd] = useState<string>(() => toIstDateKey(new Date()));
   const [activeCallerModal, setActiveCallerModal] = useState<any | null>(null);
   const [activeCategoryModal, setActiveCategoryModal] = useState<string | null>(null);
+  const [activeRecordingCall, setActiveRecordingCall] = useState<any | null>(null);
 
   const isCaller = state.session?.role === 'Caller';
   const currentUserName = state.session?.name || '';
@@ -826,6 +829,38 @@ export default function OverviewView() {
               </p>
               <span className="text-[11px] text-[#778196]">All timestamps in Asia/Kolkata (IST)</span>
             </div>
+            {activeRecordingCall && (
+              <div
+                className="px-3.5 py-2.5 bg-[#F4F6FA] border-b border-[#E1E5ED] flex flex-wrap items-center justify-between gap-3"
+                data-testid="active-recording-player"
+              >
+                <div className="text-xs min-w-0">
+                  <p className="font-semibold text-[#1C2433] truncate">
+                    Playing: {activeRecordingCall.contact || activeRecordingCall.phone || 'Call'} ({activeRecordingCall.agent || 'Caller'})
+                  </p>
+                  <p className="text-[11px] text-[#778196]">
+                    {formatIstDateOnly(activeRecordingCall)} · {formatIstTimeOnly(activeRecordingCall)} IST
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-1 min-w-[260px] max-w-xl">
+                  <audio
+                    key={activeRecordingCall.id || activeRecordingCall.recordingUrl}
+                    controls
+                    autoPlay
+                    src={activeRecordingCall.recordingUrl}
+                    className="w-full h-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setActiveRecordingCall(null)}
+                    className="p-1.5 rounded-lg text-[#778196] hover:text-[#1C2433] hover:bg-[#E1E5ED]/60"
+                    title="Close player"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
             {visibleCalls.length === 0 ? (
               <p className="px-3.5 py-6 text-xs text-[#778196] text-center">
                 No call records found for {callDateBounds.label}
@@ -881,13 +916,25 @@ export default function OverviewView() {
                           <td className="px-3 py-2 whitespace-nowrap">{c.disposition || '—'}</td>
                           <td className="px-3 py-2 whitespace-nowrap">
                             {c.recordingUrl ? (
-                              <div className="flex items-center gap-2">
-                                <audio controls preload="none" src={c.recordingUrl} className="h-7 w-36" />
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveRecordingCall(c)}
+                                  className={cn(
+                                    'inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors',
+                                    activeRecordingCall?.id === c.id
+                                      ? 'bg-brand text-white'
+                                      : 'bg-brand/10 text-brand hover:bg-brand/20'
+                                  )}
+                                >
+                                  <Play className="w-3 h-3" />
+                                  {activeRecordingCall?.id === c.id ? 'Playing' : 'Play'}
+                                </button>
                                 <a
                                   href={c.recordingUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="text-brand hover:underline text-[11px]"
+                                  className="text-[#778196] hover:text-brand hover:underline text-[11px]"
                                 >
                                   Open
                                 </a>
