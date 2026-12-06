@@ -284,10 +284,15 @@ export function deriveLiveCallerStatus(callerCalls: any[]): {
 }
 
 export function computeCallerWiseAnalytics(calls: any[], callerNames: string[], now = new Date()) {
+  const isRawPhoneOrSip = (s: string) =>
+    /^\+?\d{7,}$/.test(s.replace(/[\s()-]/g, '')) || s.toLowerCase().startsWith('aetherx_');
+
   const allNames = Array.from(
     new Set([
-      ...callerNames,
-      ...calls.map((c: any) => String(c?.agent || '').trim()).filter(Boolean),
+      ...callerNames.filter((n) => n && !isRawPhoneOrSip(n)),
+      ...calls
+        .map((c: any) => String(c?.agent || '').trim())
+        .filter((n) => n && !isRawPhoneOrSip(n)),
     ])
   );
 
@@ -310,10 +315,19 @@ export interface DateRangeBounds {
 }
 
 export function deduplicateCalls(calls: any[]): any[] {
+  const bLegSet = new Set<string>();
+  for (const c of calls || []) {
+    if (c?.bLegCallUuid) bLegSet.add(String(c.bLegCallUuid));
+  }
+
   const byKey = new Map<string, any>();
   for (const c of calls || []) {
     if (!c) continue;
-    const key = String(c.plivoCallUuid || c.callUuid || c.id || '');
+    // Skip standalone B-leg rows if another row already tracks this B-leg UUID
+    if (c.providerCallId && bLegSet.has(String(c.providerCallId)) && !c.bLegCallUuid) {
+      continue;
+    }
+    const key = String(c.providerCallId || c.plivoCallUuid || c.callUuid || c.id || '');
     if (!key) continue;
     const prev = byKey.get(key);
     if (!prev) {
@@ -324,7 +338,7 @@ export function deduplicateCalls(calls: any[]): any[] {
       (x.endTime ? 4 : 0) +
       (Number(x.duration || 0) > 0 ? 2 : 0) +
       (x.recordingUrl ? 2 : 0) +
-      (x.disposition ? 1 : 0);
+      (x.disposition && x.disposition !== 'Pending Classification' ? 1 : 0);
     if (score(c) >= score(prev)) {
       byKey.set(key, c);
     }

@@ -50,14 +50,21 @@ export async function POST(request: Request) {
         });
       if (isBLegOfSip) continue;
 
-      let callingUser = await resolveCallingUser({ from: pc.fromNumber });
-      if (!callingUser && pc.fromNumber) {
-        const fromDigits = normPhone(pc.fromNumber);
+      const isInbound =
+        !pc.fromNumber.toLowerCase().startsWith('sip:') &&
+        (pc.callDirection === 'inbound' || pc.toNumber.toLowerCase().startsWith('sip:'));
+
+      let callingUser = await resolveCallingUser({
+        from: isInbound ? pc.toNumber : pc.fromNumber,
+      });
+      if (!callingUser) {
+        const lookupNumber = isInbound ? pc.toNumber : pc.fromNumber;
+        const lookupDigits = normPhone(lookupNumber || '');
         callingUser =
           users.find((u: any) => {
             if (u.role !== 'Caller') return false;
             const auth = getAuthorizedPlivoCallerId(u);
-            return auth.authorized && fromDigits && normPhone(auth.callerId) === fromDigits;
+            return auth.authorized && lookupDigits && normPhone(auth.callerId) === lookupDigits;
           }) || null;
       }
 
@@ -70,12 +77,14 @@ export async function POST(request: Request) {
         callUuid: pc.callUuid,
         from: pc.fromNumber,
         to: pc.toNumber,
-        callerId: callerAuth?.authorized ? callerAuth.callerId : pc.fromNumber.startsWith('sip:') ? '' : pc.fromNumber,
-        direction: pc.fromNumber.toLowerCase().startsWith('sip:')
-          ? 'Outbound'
-          : pc.callDirection === 'inbound'
-          ? 'Inbound'
-          : 'Outbound',
+        callerId: callerAuth?.authorized
+          ? callerAuth.callerId
+          : isInbound
+          ? pc.toNumber
+          : pc.fromNumber.startsWith('sip:')
+          ? ''
+          : pc.fromNumber,
+        direction: isInbound ? 'Inbound' : 'Outbound',
         technicalResult: mappedStatus,
         duration: isAnswered ? pc.billDuration || pc.callDuration : 0,
         startTime: pc.initiationTime || pc.endTime || undefined,

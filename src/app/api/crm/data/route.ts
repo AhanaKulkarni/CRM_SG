@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { localDb } from '@/db';
 import { dbRepo } from '@/db/repo';
-import { isLeadOwnedByUser } from '@/lib/rbac';
+import { getAuthorizedPlivoCallerId, isLeadOwnedByUser } from '@/lib/rbac';
+import { deduplicateCalls } from '@/lib/callAnalytics';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,23 +56,63 @@ export async function GET() {
     : all.leads || [];
 
   const userDisplayById = new Map<string, string>();
+  const didToUser = new Map<string, { id: string; name: string }>();
   for (const u of [...(all.authorisedUsers || []), ...(all.employees || [])]) {
     if (u?.id && u?.name) userDisplayById.set(u.id, u.name);
+    if (u?.role === 'Caller' || String(u?.email || '').toLowerCase().startsWith('caller')) {
+      const auth = getAuthorizedPlivoCallerId(u);
+      if (auth.authorized && auth.callerId) {
+        const digits = String(auth.callerId).replace(/\D/g, '').slice(-10);
+        if (digits) didToUser.set(digits, { id: u.id, name: u.name });
+      }
+    }
   }
 
-  const scopedCalls = (isCaller
-    ? (all.callLogs || []).filter((c: any) => c.employeeId === user.id || c.agent === callerName)
-    : all.callLogs || []
-  ).map((c: any) => {
-    // Never expose raw providerRecordingUrl to client; always route through authenticated /api/plivo/recordings/[id]
+  const isRawPhoneOrSip = (v?: string) => {
+    const s = String(v || '').trim();
+    if (!s || s === 'Telecaller') return true;
+    if (/^sip:/i.test(s) || s.toLowerCase().startsWith('aetherx_')) return true;
+    return /^\+?\d{7,}$/.test(s.replace(/[\s()-]/g, ''));
+  };
+
+  const normalizedCalls = deduplicateCalls(all.callLogs || []).map((c: any) => {
     const { providerRecordingUrl, ...rest } = c;
-    const resolvedAgent = (c.employeeId && userDisplayById.get(c.employeeId)) || c.agent;
+    const callerIdDigits = String(c.callerId || '').replace(/\D/g, '').slice(-10);
+    const didOwner = callerIdDigits ? didToUser.get(callerIdDigits) : undefined;
+    const resolvedEmployeeId = c.employeeId || didOwner?.id || '';
+    let resolvedAgent =
+      (resolvedEmployeeId && userDisplayById.get(resolvedEmployeeId)) ||
+      (!isRawPhoneOrSip(c.agent) ? c.agent : '') ||
+      didOwner?.name ||
+      'Unassigned';
+    if (isRawPhoneOrSip(resolvedAgent)) resolvedAgent = 'Unassigned';
+
     return {
       ...rest,
+      employeeId: resolvedEmployeeId,
       agent: resolvedAgent,
       recordingUrl: providerRecordingUrl ? `/api/plivo/recordings/${c.id}` : c.recordingUrl || '',
     };
   });
+
+  const userAuth = getAuthorizedPlivoCallerId(user);
+  const myDidDigits = userAuth.authorized ? String(userAuth.callerId).replace(/\D/g, '').slice(-10) : '';
+  const scopedCalls = isCaller
+    ? normalizedCalls.filter(
+        (c: any) =>
+          c.employeeId === user.id ||
+          c.agent === callerName ||
+          (myDidDigits && String(c.callerId || '').replace(/\D/g, '').slice(-10) === myDidDigits)
+      )
+    : normalizedCalls;
+
+  const scopedNotifications = isCaller
+    ? (all.notifications || []).filter((n: any) => {
+        const t = String(n?.type || '');
+        if (!t.startsWith('incoming_call:')) return true;
+        return t === `incoming_call:${user.id}`;
+      })
+    : all.notifications || [];
 
   const scopedTasks = isCaller
     ? (all.tasks || []).filter((t: any) => t.assignee === callerName || !t.assignee)
@@ -113,7 +154,7 @@ export async function GET() {
     todos: all.todos || [],
     events: all.calendarEvents || [],
     reminders: all.reminders || [],
-    notifications: all.notifications || [],
+    notifications: scopedNotifications,
     campaigns: all.marketingCampaigns || [],
     calls: scopedCalls,
     notes: all.notes || [],

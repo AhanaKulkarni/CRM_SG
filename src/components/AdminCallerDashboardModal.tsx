@@ -52,11 +52,12 @@ export function AdminCallerDashboardModal({
   employees,
   reminders,
 }: Props) {
-  const [dateFilter, setDateFilter] = useState<'Today' | 'Yesterday' | '7D' | '30D' | 'Custom'>('Today');
+  const [dateFilter, setDateFilter] = useState<'Today' | 'Tomorrow' | 'Yesterday' | '7D' | '30D' | 'Custom'>('Today');
   const [customFrom, setCustomFrom] = useState(toIstDateKey(new Date()));
   const [customTo, setCustomTo] = useState(toIstDateKey(new Date()));
 
   const callerName = caller?.name || '';
+  const callerDid = String(caller?.plivoNumber || caller?.assignedCallerId || '').replace(/\D/g, '').slice(-10);
   const callerLeads = useMemo(
     () =>
       caller
@@ -68,16 +69,22 @@ export function AdminCallerDashboardModal({
   const callerCallsAll = useMemo(() => {
     if (!caller) return [];
     return allCalls
-      .filter((c: any) => c.employeeId === caller.id || c.agent === callerName)
+      .filter(
+        (c: any) =>
+          c.employeeId === caller.id ||
+          c.agent === callerName ||
+          (callerDid && String(c.callerId || '').replace(/\D/g, '').slice(-10) === callerDid)
+      )
       .sort((a: any, b: any) => {
         const tA = parseUtcTimestamp(a.startTime || a.timestamp || a.createdAt || a.date)?.getTime() || 0;
         const tB = parseUtcTimestamp(b.startTime || b.timestamp || b.createdAt || b.date)?.getTime() || 0;
         return tB - tA;
       });
-  }, [allCalls, caller, callerName]);
+  }, [allCalls, caller, callerName, callerDid]);
 
   const filteredCalls = useMemo(() => {
     const todayIst = toIstDateKey(new Date());
+    const tomIst = toIstDateKey(new Date(Date.now() + 86400_000));
     const yestIst = toIstDateKey(new Date(Date.now() - 86400_000));
     const d7Ist = toIstDateKey(new Date(Date.now() - 6 * 86400_000));
     const d30Ist = toIstDateKey(new Date(Date.now() - 29 * 86400_000));
@@ -85,6 +92,7 @@ export function AdminCallerDashboardModal({
       const dt = getCallIstDate(c);
       if (!dt) return false;
       if (dateFilter === 'Today') return dt === todayIst;
+      if (dateFilter === 'Tomorrow') return dt === tomIst;
       if (dateFilter === 'Yesterday') return dt === yestIst;
       if (dateFilter === '7D') return dt >= d7Ist && dt <= todayIst;
       if (dateFilter === '30D') return dt >= d30Ist && dt <= todayIst;
@@ -98,7 +106,7 @@ export function AdminCallerDashboardModal({
   }, [callerCallsAll, dateFilter, customFrom, customTo]);
 
   const liveStatus = useMemo(() => deriveLiveCallerStatus(callerCallsAll), [callerCallsAll]);
-  const allMetrics = useMemo(() => computeCallMetrics(callerCallsAll), [callerCallsAll]);
+  const filteredMetrics = useMemo(() => computeCallMetrics(filteredCalls), [filteredCalls]);
   const hourlyBuckets = useMemo(() => computeHourlyCallAnalytics(filteredCalls), [filteredCalls]);
 
   const contactedCount = callerLeads.filter(
@@ -143,32 +151,32 @@ export function AdminCallerDashboardModal({
           </div>
         </div>
 
-        {/* Calling & Lead KPI Grid */}
+        {/* Calling & Lead KPI Grid (matches selected date filter) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2 text-xs">
           <div className="p-2.5 rounded-xl neu-surface">
             <p className="text-[10px] uppercase text-[#778196]">Total Attempts</p>
-            <p className="text-base font-bold tabular-nums">{allMetrics.totalAttempts}</p>
-            <p className="text-[10px] text-[#778196]">{allMetrics.callsToday} today · {allMetrics.callsThisWeek} wk · {allMetrics.callsThisMonth} mo</p>
+            <p className="text-base font-bold tabular-nums">{filteredMetrics.totalAttempts}</p>
+            <p className="text-[10px] text-[#778196]">{dateFilter} filter · {filteredMetrics.uniqueLeadsContacted} leads</p>
           </div>
           <div className="p-2.5 rounded-xl neu-surface">
             <p className="text-[10px] uppercase text-[#778196]">Outbound</p>
-            <p className="text-base font-bold tabular-nums text-[#1C2433]">{allMetrics.outboundCalls}</p>
-            <p className="text-[10px] text-[#26A879]">{allMetrics.answeredOutboundCalls} ans · <span className="text-[#E7A23A]">{allMetrics.missedOutboundCalls} miss</span></p>
+            <p className="text-base font-bold tabular-nums text-[#1C2433]">{filteredMetrics.outboundCalls}</p>
+            <p className="text-[10px] text-[#26A879]">{filteredMetrics.answeredOutboundCalls} ans · <span className="text-[#E7A23A]">{filteredMetrics.missedOutboundCalls} miss</span></p>
           </div>
           <div className="p-2.5 rounded-xl neu-surface">
             <p className="text-[10px] uppercase text-[#778196]">Inbound</p>
-            <p className="text-base font-bold tabular-nums text-[#1C2433]">{allMetrics.inboundCalls}</p>
-            <p className="text-[10px] text-[#26A879]">{allMetrics.answeredInboundCalls} ans · <span className="text-[#E7A23A]">{allMetrics.missedInboundCalls} miss</span></p>
+            <p className="text-base font-bold tabular-nums text-[#1C2433]">{filteredMetrics.inboundCalls}</p>
+            <p className="text-[10px] text-[#26A879]">{filteredMetrics.answeredInboundCalls} ans · <span className="text-[#E7A23A]">{filteredMetrics.missedInboundCalls} miss</span></p>
           </div>
           <div className="p-2.5 rounded-xl neu-surface">
             <p className="text-[10px] uppercase text-[#778196]">Busy / Failed</p>
-            <p className="text-base font-bold tabular-nums text-[#E15B63]">{allMetrics.busyCalls} / {allMetrics.failedCalls}</p>
+            <p className="text-base font-bold tabular-nums text-[#E15B63]">{filteredMetrics.busyCalls} / {filteredMetrics.failedCalls}</p>
             <p className="text-[10px] text-[#778196]">busy / failed</p>
           </div>
           <div className="p-2.5 rounded-xl neu-surface">
             <p className="text-[10px] uppercase text-[#778196]">Talk-Time</p>
-            <p className="text-base font-bold tabular-nums">{formatTalkDuration(allMetrics.totalTalkSeconds)}</p>
-            <p className="text-[10px] text-[#778196]">Avg {formatTalkDuration(allMetrics.avgTalkSeconds)}</p>
+            <p className="text-base font-bold tabular-nums">{formatTalkDuration(filteredMetrics.totalTalkSeconds)}</p>
+            <p className="text-[10px] text-[#778196]">Avg {formatTalkDuration(filteredMetrics.avgTalkSeconds)}</p>
           </div>
           <div className="p-2.5 rounded-xl neu-surface">
             <p className="text-[10px] uppercase text-[#778196]">Assigned Leads</p>
@@ -185,7 +193,7 @@ export function AdminCallerDashboardModal({
             right={
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented
-                  options={['Today', 'Yesterday', '7D', '30D', 'Custom']}
+                  options={['Today', 'Tomorrow', 'Yesterday', '7D', '30D', 'Custom']}
                   value={dateFilter}
                   onChange={(v: any) => setDateFilter(v)}
                 />

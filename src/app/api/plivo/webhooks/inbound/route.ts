@@ -39,7 +39,7 @@ async function handleInbound(req: Request) {
     .replace(/[^a-z0-9]/g, '');
   const endpointUser = `aetherx_${cleanId}`;
 
-  await upsertPlivoCallRecord({
+  const callRecord = await upsertPlivoCallRecord({
     callUuid,
     from,
     to,
@@ -49,6 +49,26 @@ async function handleInbound(req: Request) {
     agentHint: targetUser?.name || endpointUser,
     employeeIdHint: targetUser?.id || '',
   });
+
+  // Persist targeted in-app notification for the assigned caller (strictly scoped by targetUser.id)
+  if (targetUser?.id) {
+    const nowIso = new Date().toISOString();
+    const callerLabel = callRecord?.contact && callRecord.contact !== 'External Contact' ? callRecord.contact : from || 'External Caller';
+    await dbRepo.insert('notifications', {
+      title: `Incoming call for ${targetUser.name}`,
+      body: `From ${callerLabel} on ${to || 'Plivo DID'}`,
+      type: `incoming_call:${targetUser.id}`,
+      read: false,
+      time: nowIso,
+    });
+    await dbRepo.insert('activityLogs', {
+      who: targetUser.name,
+      what: 'incoming Plivo call ringing from',
+      target: callerLabel,
+      type: 'call',
+      time: nowIso,
+    });
+  }
 
   const xml = buildPlivoAnswerXml({
     to: endpointUser,

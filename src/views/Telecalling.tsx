@@ -35,8 +35,12 @@ import { useCall, fmtCallDuration } from '@/components/CallContext';
 import {
   computeCallMetrics,
   computeCallerWiseAnalytics,
+  DateFilterPreset,
+  deduplicateCalls,
+  filterCallsByDateBounds,
   formatTalkDuration,
   parseUtcTimestamp,
+  resolveDateFilterBounds,
   toIstDateKey,
 } from '@/lib/callAnalytics';
 import { FIELDS, TECHNICAL_RESULTS, SALES_DISPOSITIONS } from '@/lib/fields';
@@ -421,6 +425,9 @@ export function TelecallingView() {
   const call = useCall();
   const [tab, setTab] = useState('Call Logs');
   const [fuFilter, setFuFilter] = useState<'All' | 'Overdue' | 'Today' | 'Upcoming'>('All');
+  const [datePreset, setDatePreset] = useState<'all' | DateFilterPreset>('all');
+  const [customStart, setCustomStart] = useState<string>(() => toIstDateKey(new Date()));
+  const [customEnd, setCustomEnd] = useState<string>(() => toIstDateKey(new Date()));
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
   const [syncingRecs, setSyncingRecs] = useState(false);
   const [unmatchedRecs, setUnmatchedRecs] = useState<any[]>([]);
@@ -461,14 +468,18 @@ export function TelecallingView() {
   const currentUser = state.session?.name;
 
   const istToday = toIstDateKey(new Date());
-  const allCalls = [...(state.calls || [])].sort((a: any, b: any) => {
+  const allCalls = deduplicateCalls([...(state.calls || [])]).sort((a: any, b: any) => {
     const tA = parseUtcTimestamp(a.startTime || a.timestamp || a.createdAt || a.date)?.getTime() || 0;
     const tB = parseUtcTimestamp(b.startTime || b.timestamp || b.createdAt || b.date)?.getTime() || 0;
     return tB - tA;
   });
-  const calls = isCaller
+  const roleScopedCalls = isCaller
     ? allCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUser)
     : allCalls;
+  const calls =
+    datePreset === 'all'
+      ? roleScopedCalls
+      : filterCallsByDateBounds(roleScopedCalls, resolveDateFilterBounds(datePreset, customStart, customEnd));
 
   const rawLeads = state.leads || [];
   const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser) : rawLeads;
@@ -537,6 +548,38 @@ export function TelecallingView() {
                 IST
               </span>
             ) : null}
+            <select
+              aria-label="Filter telecalling by date"
+              data-testid="telecalling-date-filter"
+              value={datePreset}
+              onChange={(e) => setDatePreset(e.target.value as 'all' | DateFilterPreset)}
+              className="h-9 rounded-xl neu-inset px-3 text-xs font-medium text-[#1C2433] outline-none"
+            >
+              <option value="all">All Time</option>
+              <option value="today">Today</option>
+              <option value="tomorrow">Tomorrow</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="7d">Last 7 Days</option>
+              <option value="30d">Last 30 Days</option>
+              <option value="custom">Custom Date Range</option>
+            </select>
+            {datePreset === 'custom' && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="h-9 rounded-xl neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                />
+                <span className="text-xs text-[#778196]">to</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="h-9 rounded-xl neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                />
+              </div>
+            )}
             <Button
               variant="secondary"
               onClick={() => store.refresh()}

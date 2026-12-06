@@ -143,6 +143,69 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [incomingCall, setIncomingCall] = useState<{ callerName: string; from: string; callUuid?: string } | null>(null);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>('default');
+  const seenIncomingAlertsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setNotifPerm(Notification.permission);
+    } else {
+      setNotifPerm('unsupported');
+    }
+  }, []);
+
+  const requestDesktopNotifPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const res = await Notification.requestPermission();
+      setNotifPerm(res);
+      if (res === 'granted') {
+        toast.success('Desktop call alerts enabled');
+      } else if (res === 'denied') {
+        toast.info('Desktop alerts blocked by browser — in-app incoming call alerts remain active.');
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const fireIncomingCallAlert = (callerName: string, from: string, callUuid?: string) => {
+    const alertKey = callUuid || `${from}-${Math.floor(Date.now() / 15000)}`;
+    if (seenIncomingAlertsRef.current.has(alertKey)) return;
+    seenIncomingAlertsRef.current.add(alertKey);
+
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+        osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.45);
+      }
+    } catch {
+      // ignore audio context autoplay restrictions
+    }
+
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('Incoming Call — AetherX CRM', {
+          body: `From ${callerName || from || 'Customer'}`,
+          tag: alertKey,
+          requireInteraction: true,
+        });
+      } catch {
+        // ignore browser notification error
+      }
+    }
+  };
 
   // Post-call disposition modal state
   const [wrapCall, setWrapCall] = useState<ActiveCallSession | null>(null);
@@ -541,13 +604,16 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       client.on('onIncomingCall', (callerName: string, extraInfo: any) => {
         if (!mounted) return;
+        const fromVal = extraInfo?.from || callerName || '';
+        const callUuid = extraInfo?.callUUID;
         setIncomingCall({
           callerName: callerName || 'Incoming Caller',
-          from: extraInfo?.from || callerName || '',
-          callUuid: extraInfo?.callUUID,
+          from: fromVal,
+          callUuid,
         });
         setDialerOpen(true);
         setDialerMinimized(false);
+        fireIncomingCallAlert(callerName || 'Incoming Caller', fromVal, callUuid);
         toast('Incoming Plivo call', { description: `From ${callerName || 'Customer'}` });
       });
 
@@ -714,6 +780,66 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       plivoClientRef.current = null;
     };
   }, [sessionUser?.id]);
+
+  // Real-time fallback polling for inbound ringing calls & targeted incoming_call notifications
+  useEffect(() => {
+    if (!sessionUser?.id) return undefined;
+    let active = true;
+
+    const checkIncoming = async () => {
+      if (!active || activeCall) return;
+      try {
+        const res = await fetch('/api/plivo/incoming', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        const ringing = Array.isArray(data?.ringingCalls) ? data.ringingCalls : [];
+        if (ringing.length > 0) {
+          const latest = ringing[0];
+          const cKey = latest.providerCallId || latest.id;
+          if (!seenIncomingAlertsRef.current.has(cKey)) {
+            setIncomingCall((prev) =>
+              prev || {
+                callerName: latest.contact || latest.phone || 'Incoming Caller',
+                from: latest.phone || '',
+                callUuid: latest.providerCallId || latest.id,
+              }
+            );
+            setDialerOpen(true);
+            setDialerMinimized(false);
+            fireIncomingCallAlert(latest.contact || 'Incoming Caller', latest.phone || '', cKey);
+            toast('Incoming call ringing', {
+              description: `${latest.contact || latest.phone || 'External Caller'} → ${latest.agent || sessionUser.name}`,
+            });
+          }
+        }
+
+        const unreadNotifs = Array.isArray(data?.unreadIncomingNotifications)
+          ? data.unreadIncomingNotifications
+          : [];
+        for (const n of unreadNotifs) {
+          if (seenIncomingAlertsRef.current.has(n.id)) continue;
+          fireIncomingCallAlert(n.title || 'Incoming Call', n.body || '', n.id);
+          toast(n.title || 'Incoming Call', { description: n.body || '' });
+          // Acknowledge delivery only after client actually received & rendered alert
+          void fetch('/api/plivo/incoming', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notificationId: n.id }),
+          }).catch(() => {});
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    void checkIncoming();
+    const interval = setInterval(checkIncoming, 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [sessionUser?.id, Boolean(activeCall)]);
 
   // Live call timer — counts connected talk-time (only while Connected or On Hold)
   useEffect(() => {
@@ -1182,6 +1308,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="p-4 space-y-3">
+              {notifPerm === 'default' && (
+                <div className="p-2.5 rounded-xl bg-brand/5 border border-brand/20 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#1C2433]">Enable desktop alerts for incoming calls</span>
+                  <Button size="sm" variant="secondary" onClick={requestDesktopNotifPermission} data-testid="enable-call-notifs-btn">
+                    Enable
+                  </Button>
+                </div>
+              )}
+
               {incomingCall && (
                 <div className="p-3 rounded-xl bg-[#26A879]/12 border border-[#26A879]/30 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
