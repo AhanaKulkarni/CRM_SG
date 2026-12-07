@@ -2,19 +2,34 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
 import { getAuthorizedPlivoCallerId } from '@/lib/rbac';
+import { isPostgresConfigured, prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
-  const [calls, notifications] = await Promise.all([
-    dbRepo.get('callLogs'),
-    dbRepo.get('notifications'),
-  ]);
+    const [calls, notifications] = isPostgresConfigured()
+      ? await Promise.all([
+          prisma.callLog.findMany({
+            where: { direction: 'Inbound', technicalResult: 'Ringing' },
+            orderBy: { createdAt: 'desc' },
+            take: 15,
+          }),
+          prisma.notification.findMany({
+            where: { read: false },
+            orderBy: { createdAt: 'desc' },
+            take: 25,
+          }),
+        ])
+      : await Promise.all([
+          dbRepo.get('callLogs'),
+          dbRepo.get('notifications'),
+        ]);
 
   const auth = getAuthorizedPlivoCallerId(user);
   const myDidDigits = auth.authorized ? String(auth.callerId).replace(/\D/g, '').slice(-10) : '';
@@ -42,13 +57,16 @@ export async function GET() {
     return t === `incoming_call:${user.id}`;
   });
 
-  return NextResponse.json(
-    {
-      ringingCalls,
-      unreadIncomingNotifications,
-    },
-    { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
-  );
+    return NextResponse.json(
+      {
+        ringingCalls,
+        unreadIncomingNotifications,
+      },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
+    );
+  } catch (error: any) {
+    return NextResponse.json({ ringingCalls: [], unreadIncomingNotifications: [], error: error?.message });
+  }
 }
 
 export async function POST(request: Request) {

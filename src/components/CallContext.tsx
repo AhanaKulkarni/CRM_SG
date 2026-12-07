@@ -788,6 +788,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
     const checkIncoming = async () => {
       if (!active || activeCall) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
         const res = await fetch('/api/plivo/incoming', { cache: 'no-store' });
         if (!res.ok) return;
@@ -834,7 +835,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     };
 
     void checkIncoming();
-    const interval = setInterval(checkIncoming, 5000);
+    const interval = setInterval(checkIncoming, 12000);
     return () => {
       active = false;
       clearInterval(interval);

@@ -69,37 +69,70 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const fetchCrmData = async () => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
+    const retryDelays = [600, 1500];
     try {
-      const res = await fetch('/api/crm/data', { cache: 'no-store' });
-      if (res.status === 401) {
-        setState((prev: any) => ({ ...prev, session: null }));
-        if (
-          typeof window !== 'undefined' &&
-          (window.location.pathname.startsWith('/app') || window.location.pathname.startsWith('/admin'))
-        ) {
-          window.location.replace('/login');
+      let lastErr: any = null;
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 25000);
+        try {
+          const res = await fetch('/api/crm/data', {
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+
+          if (res.status === 401) {
+            setState((prev: any) => ({ ...prev, session: null }));
+            if (
+              typeof window !== 'undefined' &&
+              (window.location.pathname.startsWith('/app') || window.location.pathname.startsWith('/admin'))
+            ) {
+              window.location.replace('/login');
+            }
+            return;
+          }
+
+          if (res.ok) {
+            const data = await res.json();
+            setState((prev: any) => ({
+              ...prev,
+              ...data,
+              lastSyncAt: new Date().toISOString(),
+              syncError: '',
+            }));
+            return;
+          }
+
+          if ([502, 503, 504].includes(res.status) && attempt < retryDelays.length) {
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+            continue;
+          }
+
+          const errPayload = await res.json().catch(() => ({}));
+          setState((prev: any) => ({
+            ...prev,
+            syncError: errPayload?.error || `Sync warning (${res.status})`,
+          }));
+          return;
+        } catch (e: any) {
+          clearTimeout(timeoutId);
+          lastErr = e;
+          if (attempt < retryDelays.length) {
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+            continue;
+          }
         }
-        return;
       }
-      if (res.ok) {
-        const data = await res.json();
-        setState((prev: any) => ({
-          ...prev,
-          ...data,
-          lastSyncAt: new Date().toISOString(),
-          syncError: '',
-        }));
-      } else {
-        setState((prev: any) => ({
-          ...prev,
-          syncError: `Sync warning (${res.status})`,
-        }));
-      }
-    } catch (e: any) {
-      console.error('Failed to load CRM data', e);
+
+      console.error('Failed to load CRM data after retries', lastErr);
       setState((prev: any) => ({
         ...prev,
-        syncError: e?.message || 'Connection error during sync',
+        syncError:
+          lastErr?.name === 'AbortError'
+            ? 'Server took too long to respond — please retry.'
+            : 'Unable to reach CRM server — check your connection or retry.',
       }));
     } finally {
       inFlightRef.current = false;
@@ -111,10 +144,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const isLoginRoute = () => typeof window !== 'undefined' && window.location.pathname === '/login';
     if (!isLoginRoute()) fetchCrmData();
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isLoginRoute()) {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        !isLoginRoute()
+      ) {
         fetchCrmData();
       }
-    }, 20000);
+    }, 30000);
     return () => clearInterval(timer);
   }, []);
 

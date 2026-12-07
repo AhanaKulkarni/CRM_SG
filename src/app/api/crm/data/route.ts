@@ -6,19 +6,21 @@ import { getAuthorizedPlivoCallerId, isLeadOwnedByUser } from '@/lib/rbac';
 import { deduplicateCalls } from '@/lib/callAnalytics';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET() {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json(
-      { error: 'Unauthorized' },
-      { status: 401, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
-    );
-  }
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 401, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
+      );
+    }
 
-  const all = await dbRepo.getAll();
-  const settings = ((await dbRepo.get('organisationSettings')) || [])[0] || {};
-  const org = ((await dbRepo.get('organisations')) || [])[0] || {};
+    const all = await dbRepo.getAll();
+    const settings = (all.organisationSettings || [])[0] || {};
+    const org = (all.organisations || [])[0] || {};
 
   const brand = {
     name: settings.brandName || org.name || 'StartAppGuru CRM',
@@ -207,6 +209,13 @@ export async function GET() {
     headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' },
   }
   );
+  } catch (error: any) {
+    console.error('GET /api/crm/data error:', error);
+    return NextResponse.json(
+      { error: error?.message || 'Failed to load workspace data from database.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
+    );
+  }
 }
 
 export async function POST(request: Request) {
