@@ -40,6 +40,7 @@ import {
   CreditCard,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { FIELDS } from '@/lib/fields';
 import { Avatar, FormModal, Modal, ago, cn, Button } from './kit';
 import { ChatWidget } from './ChatWidget';
@@ -769,6 +770,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
+  const store = useStore();
+  const syncError = store?.state?.syncError;
 
   return (
     <CallProvider>
@@ -785,14 +788,21 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             className="flex-1 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 max-w-[1520px] w-full mx-auto min-w-0 pb-24 lg:pb-8"
             data-testid="main-content"
           >
-            <motion.div
-              key={pathname}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            >
+            {syncError && (
+              <div className="mb-4 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2">
+                <span>Data sync warning: {syncError}</span>
+                <button
+                  type="button"
+                  onClick={() => store.refresh()}
+                  className="font-semibold text-brand hover:underline shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            <ErrorBoundary key={pathname}>
               {children}
-            </motion.div>
+            </ErrorBoundary>
           </main>
         </div>
 

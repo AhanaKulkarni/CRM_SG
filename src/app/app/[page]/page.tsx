@@ -2,6 +2,8 @@
 
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { RefreshCw, AlertCircle } from 'lucide-react';
+import { Card, Button } from '@/components/kit';
 
 import OverviewView from '@/views/Overview';
 import { LeadsView } from '@/views/Leads';
@@ -42,14 +44,17 @@ const ADMIN_ONLY_PAGES = [
 const DEVELOPER_ONLY_PAGES = ['integrations', 'white-label'];
 
 function RoleGuard({ page, children }: { page: string; children: React.ReactNode }) {
-  const { state, loading } = useStore();
+  const store = useStore();
+  const { state, loading } = store;
   const router = useRouter();
   const role = state.session?.role;
 
   useEffect(() => {
     if (loading) return;
     if (!state.session) {
-      router.replace('/login');
+      if (!state.syncError) {
+        router.replace('/login');
+      }
       return;
     }
     if (role && role !== 'Developer' && DEVELOPER_ONLY_PAGES.includes(page)) {
@@ -57,16 +62,63 @@ function RoleGuard({ page, children }: { page: string; children: React.ReactNode
     } else if (role && role !== 'Admin' && role !== 'Developer' && ADMIN_ONLY_PAGES.includes(page)) {
       router.replace('/app/leads');
     }
-  }, [loading, state.session, role, page, router]);
+  }, [loading, state.session, state.syncError, role, page, router]);
 
-  if (loading || !state.session) {
-    return null;
+  if (loading) {
+    return (
+      <div className="space-y-4 py-4" data-testid="workspace-loading">
+        <div className="h-8 w-56 rounded-xl bg-white/60 animate-pulse" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-24 rounded-2xl bg-white/60 animate-pulse" />
+          ))}
+        </div>
+        <div className="h-64 rounded-2xl bg-white/60 animate-pulse" />
+      </div>
+    );
   }
+
+  if (!state.session) {
+    if (state.syncError) {
+      return (
+        <Card className="p-8 max-w-md mx-auto my-10 text-center space-y-4" data-testid="workspace-sync-error">
+          <AlertCircle className="w-8 h-8 text-[#E15B63] mx-auto" />
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-[#1C2433]">Unable to load workspace</h2>
+            <p className="text-xs text-[#778196]">{state.syncError}</p>
+          </div>
+          <div className="flex justify-center gap-2">
+            <Button size="sm" onClick={() => store.refresh()}>
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => router.replace('/login')}>
+              Sign in
+            </Button>
+          </div>
+        </Card>
+      );
+    }
+    return (
+      <div className="py-16 text-center text-xs text-[#778196]" data-testid="workspace-redirecting">
+        Redirecting to sign in…
+      </div>
+    );
+  }
+
   if (role && role !== 'Developer' && DEVELOPER_ONLY_PAGES.includes(page)) {
-    return null;
+    return (
+      <div className="py-16 text-center text-xs text-[#778196]">
+        Redirecting to your workspace…
+      </div>
+    );
   }
   if (role && role !== 'Admin' && role !== 'Developer' && ADMIN_ONLY_PAGES.includes(page)) {
-    return null;
+    return (
+      <div className="py-16 text-center text-xs text-[#778196]">
+        Redirecting to Leads…
+      </div>
+    );
   }
 
   return <>{children}</>;
