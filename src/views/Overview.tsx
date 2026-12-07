@@ -683,6 +683,19 @@ export default function OverviewView() {
             </div>
           </div>
 
+          {/* Clear Call State Breakdown */}
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#778196]">
+            <span className="font-medium text-[#1C2433]">States:</span>
+            <span>Initiated: <strong className="text-[#1C2433]">{callMetrics.initiatedCalls}</strong></span> ·
+            <span>Ringing: <strong className="text-[#1C2433]">{callMetrics.ringingCalls}</strong></span> ·
+            <span>Answered: <strong className="text-[#26A879]">{callMetrics.connectedCalls}</strong></span> ·
+            <span>Completed: <strong className="text-[#26A879]">{callMetrics.completedCalls}</strong></span> ·
+            <span>Missed: <strong className="text-[#E7A23A]">{callMetrics.missedCalls}</strong></span> ·
+            <span>Busy: <strong className="text-[#1C2433]">{callMetrics.busyCalls}</strong></span> ·
+            <span>Failed: <strong className="text-[#E15B63]">{callMetrics.failedCalls}</strong></span> ·
+            <span>Cancelled: <strong className="text-[#778196]">{callMetrics.cancelledCalls}</strong></span>
+          </div>
+
           {/* Caller-Wise Performance for Selected Date Range */}
           {displayedCallerAnalytics.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-[#E1E5ED]">
@@ -862,9 +875,8 @@ export default function OverviewView() {
               </div>
             )}
             {visibleCalls.length === 0 ? (
-              <p className="px-3.5 py-6 text-xs text-[#778196] text-center">
-                No call records found for {callDateBounds.label}
-                {selectedCaller !== 'ALL' ? ` (${selectedCaller})` : ''}.
+              <p className="px-3.5 py-6 text-xs text-[#778196] text-center" data-testid="calls-empty-state">
+                No calls recorded for this period.
               </p>
             ) : (
               <div className="overflow-x-auto max-h-80 overflow-y-auto">

@@ -7,7 +7,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: sigCheck.reason || 'Invalid Plivo signature' }, { status: 403 });
   }
 
-  const callUuid = params.CallUUID || params.DialBLegUUID || `plivo-${Date.now()}`;
+  const callUuid = params.CallUUID || params.DialBLegUUID || '';
+  if (!callUuid) {
+    return NextResponse.json({ ignored: true, reason: 'Missing CallUUID' });
+  }
   const status = params.CallStatus || params.Event || 'ringing';
   const mapped = status.toLowerCase().includes('answer')
     ? 'Answered/Connected'

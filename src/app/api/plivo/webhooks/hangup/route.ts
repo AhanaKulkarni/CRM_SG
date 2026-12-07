@@ -9,7 +9,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: sigCheck.reason || 'Invalid Plivo signature' }, { status: 403 });
   }
 
-  const callUuid = params.CallUUID || params.DialBLegUUID || `plivo-${Date.now()}`;
+  const callUuid = params.CallUUID || params.DialBLegUUID || '';
+  if (!callUuid) {
+    const PlivoResponse: any = (plivo as any).Response;
+    const response = new PlivoResponse();
+    return xmlResponse(response.toXML());
+  }
   const duration = Number(params.DialBLegDuration || params.Duration || params.BillDuration || 0);
   const technicalResult = mapPlivoStatus(
     params.CallStatus || params.DialBLegStatus || '',

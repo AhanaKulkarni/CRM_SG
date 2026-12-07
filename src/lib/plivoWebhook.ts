@@ -75,6 +75,7 @@ export function xmlResponse(xmlString: string, status = 200) {
 
 export function mapPlivoStatus(rawStatus = '', hangupCause = ''): string {
   const s = `${rawStatus} ${hangupCause}`.toLowerCase();
+  if (s.includes('cancel')) return 'Cancelled';
   if (s.includes('busy')) return 'Busy';
   if (s.includes('no_answer') || s.includes('no-answer') || s.includes('timeout')) return 'No Answer';
   if (s.includes('reject') || s.includes('cancel') || s.includes('decline')) return 'Rejected';

@@ -37,6 +37,8 @@ import {
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { PlivoSettingsPanel } from '@/components/PlivoSettingsPanel';
+import { TeamsSettingsPanel } from '@/components/TeamsSettingsPanel';
+import { WhatsAppSettingsPanel } from '@/components/WhatsAppSettingsPanel';
 import {
   Card,
   CardHead,
@@ -708,7 +710,7 @@ export default function IntegrationsView() {
 
       <Tabs
         testid="integration-tabs"
-        tabs={['All Integrations', 'Plivo Telephony', 'Meta', 'Website', 'Mobile & Web']}
+        tabs={['All Integrations', 'Plivo Telephony', 'Microsoft Teams', 'WhatsApp Cloud', 'Meta', 'Website', 'Mobile & Web']}
         value={tab}
         onChange={setTab}
       />
@@ -761,6 +763,8 @@ export default function IntegrationsView() {
       )}
 
       {tab === 'Plivo Telephony' && <PlivoSettingsPanel />}
+      {tab === 'Microsoft Teams' && <TeamsSettingsPanel />}
+      {tab === 'WhatsApp Cloud' && <WhatsAppSettingsPanel />}
       {tab === 'Meta' && <MetaTab />}
       {tab === 'Website' && <WebsiteTab />}
       {tab === 'Mobile & Web' && <DevicesTab />}

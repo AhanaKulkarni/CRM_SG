@@ -93,6 +93,25 @@ export function getCallIstDate(c: any): string {
   return String(c?.date || '').slice(0, 10);
 }
 
+export function isValidCallRecord(c: any, now = new Date()): boolean {
+  if (!c) return false;
+  const uuid = String(c.providerCallId || c.plivoCallUuid || c.callUuid || '');
+  const tr = String(c.technicalResult || '').toLowerCase();
+  const isSyntheticId = /^(plivo|call)-\d{10,}$/i.test(uuid);
+  // Filter phantom/orphaned records created without a real CallUUID that never connected or ended
+  if (
+    isSyntheticId &&
+    ['initiated', 'ringing', ''].includes(tr) &&
+    !c.endTime &&
+    !c.answeredTime &&
+    Number(c.duration || 0) === 0
+  ) {
+    const t = parseUtcTimestamp(c.startTime || c.timestamp || c.createdAt)?.getTime() || 0;
+    if (!t || now.getTime() - t > 10 * 60_000) return false;
+  }
+  return true;
+}
+
 export interface CallMetricsSummary {
   totalAttempts: number;
   inboundCalls: number;
@@ -102,6 +121,10 @@ export interface CallMetricsSummary {
   missedInboundCalls: number;
   missedOutboundCalls: number;
   connectedCalls: number;
+  completedCalls: number;
+  initiatedCalls: number;
+  ringingCalls: number;
+  cancelledCalls: number;
   missedCalls: number;
   busyCalls: number;
   failedCalls: number;
@@ -115,6 +138,7 @@ export interface CallMetricsSummary {
 }
 
 export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsSummary {
+  const validCalls = (calls || []).filter((c) => isValidCallRecord(c, now));
   const todayIst = toIstDateKey(now);
   const weekAgoIst = toIstDateKey(new Date(now.getTime() - 6 * 86400_000));
   const monthPrefixIst = todayIst.slice(0, 7);
@@ -126,6 +150,10 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
   let missedInboundCalls = 0;
   let missedOutboundCalls = 0;
   let connectedCalls = 0;
+  let completedCalls = 0;
+  let initiatedCalls = 0;
+  let ringingCalls = 0;
+  let cancelledCalls = 0;
   let missedCalls = 0;
   let busyCalls = 0;
   let failedCalls = 0;
@@ -137,7 +165,7 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
 
   const uniqueLeads = new Set<string>();
 
-  for (const c of calls) {
+  for (const c of validCalls) {
     const tr = String(c?.technicalResult || '').toLowerCase();
     const isInbound = String(c?.direction || '').toLowerCase() === 'inbound';
     const talkSec = getConnectedTalkSeconds(c);
@@ -148,10 +176,19 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
 
     if (connected) {
       connectedCalls++;
+      if (c?.endTime || tr === 'completed' || tr === 'answered/connected') completedCalls++;
       if (isInbound) answeredInboundCalls++;
       else answeredOutboundCalls++;
       totalTalkSeconds += talkSec;
       if (talkSec > longestCallSeconds) longestCallSeconds = talkSec;
+    } else if (tr === 'initiated') {
+      initiatedCalls++;
+    } else if (tr === 'ringing') {
+      ringingCalls++;
+    } else if (tr === 'cancelled' || tr === 'canceled') {
+      cancelledCalls++;
+      if (isInbound) missedInboundCalls++;
+      else missedOutboundCalls++;
     } else if (tr === 'busy') {
       busyCalls++;
       if (isInbound) missedInboundCalls++;
@@ -161,7 +198,7 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
       if (isInbound) missedInboundCalls++;
       else missedOutboundCalls++;
     } else {
-      // No Answer, Rejected, Unavailable, Ringing, Initiated, Cancelled
+      // No Answer, Rejected, Unavailable
       missedCalls++;
       if (isInbound) missedInboundCalls++;
       else missedOutboundCalls++;
@@ -183,7 +220,7 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
   }
 
   return {
-    totalAttempts: calls.length,
+    totalAttempts: validCalls.length,
     inboundCalls,
     outboundCalls,
     answeredInboundCalls,
@@ -191,6 +228,10 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
     missedInboundCalls,
     missedOutboundCalls,
     connectedCalls,
+    completedCalls,
+    initiatedCalls,
+    ringingCalls,
+    cancelledCalls,
     missedCalls,
     busyCalls,
     failedCalls,
@@ -322,7 +363,7 @@ export function deduplicateCalls(calls: any[]): any[] {
 
   const byKey = new Map<string, any>();
   for (const c of calls || []) {
-    if (!c) continue;
+    if (!c || !isValidCallRecord(c)) continue;
     // Skip standalone B-leg rows if another row already tracks this B-leg UUID
     if (c.providerCallId && bLegSet.has(String(c.providerCallId)) && !c.bLegCallUuid) {
       continue;
