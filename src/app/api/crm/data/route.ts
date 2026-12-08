@@ -89,11 +89,26 @@ export async function GET() {
       'Unassigned';
     if (isRawPhoneOrSip(resolvedAgent)) resolvedAgent = 'Unassigned';
 
+    const hasRec = Boolean(providerRecordingUrl || c.recordingUrl);
+    const trLower = String(c.technicalResult || '').toLowerCase();
+    const isConnected = trLower === 'answered/connected' || trLower === 'completed';
+    const callAgeMs = Date.now() - (Date.parse(c.endTime || c.startTime || c.timestamp || '') || 0);
+
+    let normalizedRecStatus: 'Available' | 'Processing' | 'Failed' | 'Not Available' = 'Not Available';
+    if (hasRec) {
+      normalizedRecStatus = String(c.recordingStatus || '').toLowerCase() === 'failed' ? 'Failed' : 'Available';
+    } else if (isConnected) {
+      normalizedRecStatus = callAgeMs > 10 * 60_000 ? 'Failed' : 'Processing';
+    } else {
+      normalizedRecStatus = 'Not Available';
+    }
+
     return {
       ...rest,
       employeeId: resolvedEmployeeId,
       agent: resolvedAgent,
       recordingUrl: providerRecordingUrl ? `/api/plivo/recordings/${c.id}` : c.recordingUrl || '',
+      recordingStatus: normalizedRecStatus,
     };
   });
 

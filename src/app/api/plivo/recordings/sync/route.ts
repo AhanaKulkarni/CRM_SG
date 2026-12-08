@@ -16,6 +16,35 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
   const isPrivileged = user.role === 'Admin' || user.role === 'Developer';
   let calls = (await dbRepo.get('callLogs')) || [];
+
+  // Single-call targeted retry (for Processing / Failed recordings)
+  if (body?.callId) {
+    const target = calls.find((c: any) => c.id === body.callId || c.providerCallId === body.callId);
+    if (!target) {
+      return NextResponse.json({ error: 'Call not found' }, { status: 404 });
+    }
+    const found =
+      (await fetchPlivoRecordingsForCall(target.providerCallId)) ||
+      (target.bLegCallUuid ? await fetchPlivoRecordingsForCall(target.bLegCallUuid) : null);
+    if (found?.recordingUrl) {
+      const updated = await dbRepo.update('callLogs', target.id, {
+        providerRecordingUrl: found.recordingUrl,
+        recordingUrl: `/api/plivo/recordings/${target.id}`,
+        recordingId: found.recordingId || target.recordingId || '',
+        recordingFormat: found.recordingFormat || 'mp3',
+        recordingTimestamp: found.recordingTimestamp || new Date().toISOString(),
+        recordingDuration: found.recordingDuration || target.recordingDuration || 0,
+        recordingStatus: 'Available',
+      });
+      return NextResponse.json({ success: true, synced: 1, call: updated, status: 'Available' });
+    }
+    const tr = String(target.technicalResult || '').toLowerCase();
+    const isConnected = tr === 'answered/connected' || tr === 'completed';
+    const nextStatus = isConnected ? 'Failed' : 'Not Available';
+    await dbRepo.update('callLogs', target.id, { recordingStatus: nextStatus });
+    return NextResponse.json({ success: true, synced: 0, status: nextStatus });
+  }
+
   let recoveredCalls = 0;
 
   // Full paginated historical backfill for Admin/Developer (or when backfill=true)

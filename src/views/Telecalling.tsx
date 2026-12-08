@@ -816,9 +816,9 @@ export function TelecallingView() {
               key: 'recording',
               label: 'Recording',
               render: (c: any) =>
-                c.recordingUrl ? (
+                c.recordingUrl && String(c.recordingStatus || '').toLowerCase() === 'available' ? (
                   <div className="flex items-center gap-1.5">
-                    <audio src={c.recordingUrl} controls className="h-7 w-32" />
+                    <audio src={c.recordingUrl} controls preload="none" className="h-7 w-36" />
                     <a
                       href={`${c.recordingUrl}?download=1`}
                       title="Download private recording"
@@ -827,8 +827,7 @@ export function TelecallingView() {
                       <Download className="w-3.5 h-3.5" />
                     </a>
                   </div>
-                ) : (c.recordingStatus === 'pending' || c.recordingStatus === 'Processing') &&
-                  c.technicalResult === 'Answered/Connected' ? (
+                ) : c.recordingStatus === 'Processing' ? (
                   <button
                     type="button"
                     onClick={syncRecordings}
@@ -837,9 +836,26 @@ export function TelecallingView() {
                     Processing… Sync
                   </button>
                 ) : c.recordingStatus === 'Failed' ? (
-                  <span className="text-[11px] text-[#E15B63] bg-[#E15B63]/10 px-2 py-0.5 rounded-lg">Failed</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch('/api/plivo/recordings/sync', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ callId: c.id }),
+                      });
+                      const d = await res.json().catch(() => ({}));
+                      toast[d.status === 'Available' ? 'success' : 'info'](
+                        d.status === 'Available' ? 'Recording recovered!' : `Recording status: ${d.status || 'Failed'}`
+                      );
+                      await store.refresh();
+                    }}
+                    className="text-[11px] text-[#E15B63] bg-[#E15B63]/10 px-2 py-0.5 rounded-lg hover:bg-[#E15B63]/20 font-medium"
+                  >
+                    Failed · Retry
+                  </button>
                 ) : (
-                  <span className="text-[11px] text-[#778196] bg-[#EEF1F6] px-2 py-0.5 rounded-lg">Unavailable</span>
+                  <span className="text-[11px] text-[#778196] bg-[#EEF1F6] px-2 py-0.5 rounded-lg">Not Available</span>
                 ),
             },
             {

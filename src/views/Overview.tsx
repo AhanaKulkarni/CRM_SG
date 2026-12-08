@@ -927,7 +927,7 @@ export default function OverviewView() {
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap">{c.disposition || '—'}</td>
                           <td className="px-3 py-2 whitespace-nowrap">
-                            {c.recordingUrl ? (
+                            {c.recordingUrl && String(c.recordingStatus || '').toLowerCase() === 'available' ? (
                               <div className="inline-flex items-center gap-2">
                                 <button
                                   type="button"
@@ -951,8 +951,12 @@ export default function OverviewView() {
                                   Open
                                 </a>
                               </div>
+                            ) : c.recordingStatus === 'Processing' ? (
+                              <Badge tone="warning">Processing</Badge>
+                            ) : c.recordingStatus === 'Failed' ? (
+                              <Badge tone="danger">Failed</Badge>
                             ) : (
-                              <span className="text-[#778196]">Unavailable</span>
+                              <span className="text-[#778196]">Not Available</span>
                             )}
                           </td>
                         </tr>

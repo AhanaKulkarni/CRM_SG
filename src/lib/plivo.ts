@@ -279,13 +279,16 @@ export function validatePlivoWebhookSignature(
   }
 }
 
-export async function fetchPlivoRecordingStream(recordingUrl: string): Promise<Response> {
+export async function fetchPlivoRecordingStream(recordingUrl: string, rangeHeader?: string | null): Promise<Response> {
   const { authId, authToken } = getPlivoEnv();
   const headers: Record<string, string> = {};
   if (authId && authToken && recordingUrl.includes('plivo.com')) {
     headers['Authorization'] = `Basic ${Buffer.from(`${authId}:${authToken}`).toString('base64')}`;
   }
-  return fetch(recordingUrl, { headers });
+  if (rangeHeader) {
+    headers['Range'] = rangeHeader;
+  }
+  return fetch(recordingUrl, { headers, cache: 'no-store' });
 }
 
 export async function fetchPlivoRecordingsForCall(callUuid: string): Promise<{
