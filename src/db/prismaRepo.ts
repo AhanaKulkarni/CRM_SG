@@ -63,41 +63,45 @@ export async function ensurePostgresSeeded() {
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
     try {
-      const existingUsers = await prisma.authorisedUser.count();
+      const [existingUsers, existingLeadCount] = await Promise.all([
+        prisma.authorisedUser.count(),
+        prisma.lead.count(),
+      ]);
       const initial = getInitialDbState();
 
       if (existingUsers === 0) {
-        await prisma.organisation.createMany({
-          data: initial.organisations.map((o: any) => sanitizeRecord('organisations', o)),
-          skipDuplicates: true,
-        });
-        await prisma.authorisedUser.createMany({
-          data: initial.authorisedUsers.map((u: any) => sanitizeRecord('authorisedUsers', u)),
-          skipDuplicates: true,
-        });
-        await prisma.employee.createMany({
-          data: initial.employees.map((e: any) => sanitizeRecord('employees', e)),
-          skipDuplicates: true,
-        });
-        await prisma.chatChannel.createMany({
-          data: initial.chatChannels.map((c: any) => sanitizeRecord('chatChannels', c)),
-          skipDuplicates: true,
-        });
-        await prisma.integration.createMany({
-          data: initial.integrations.map((i: any) => sanitizeRecord('integrations', i)),
-          skipDuplicates: true,
-        });
-        await prisma.activityLog.createMany({
-          data: initial.activityLogs.map((a: any) => sanitizeRecord('activityLogs', a)),
-          skipDuplicates: true,
-        });
-        await prisma.formField.createMany({
-          data: initial.formFields.map((f: any) => sanitizeRecord('formFields', f)),
-          skipDuplicates: true,
-        });
+        await Promise.all([
+          prisma.organisation.createMany({
+            data: initial.organisations.map((o: any) => sanitizeRecord('organisations', o)),
+            skipDuplicates: true,
+          }),
+          prisma.authorisedUser.createMany({
+            data: initial.authorisedUsers.map((u: any) => sanitizeRecord('authorisedUsers', u)),
+            skipDuplicates: true,
+          }),
+          prisma.employee.createMany({
+            data: initial.employees.map((e: any) => sanitizeRecord('employees', e)),
+            skipDuplicates: true,
+          }),
+          prisma.chatChannel.createMany({
+            data: initial.chatChannels.map((c: any) => sanitizeRecord('chatChannels', c)),
+            skipDuplicates: true,
+          }),
+          prisma.integration.createMany({
+            data: initial.integrations.map((i: any) => sanitizeRecord('integrations', i)),
+            skipDuplicates: true,
+          }),
+          prisma.activityLog.createMany({
+            data: initial.activityLogs.map((a: any) => sanitizeRecord('activityLogs', a)),
+            skipDuplicates: true,
+          }),
+          prisma.formField.createMany({
+            data: initial.formFields.map((f: any) => sanitizeRecord('formFields', f)),
+            skipDuplicates: true,
+          }),
+        ]);
       }
 
-      const existingLeadCount = await prisma.lead.count();
       if (existingLeadCount === 0 && initial.leads.length > 0) {
         await prisma.lead.createMany({
           data: initial.leads.map((l: any) => sanitizeRecord('leads', l)),
@@ -179,35 +183,54 @@ export const prismaRepo = {
 
   async getAll(): Promise<Record<string, any[]>> {
     await ensurePostgresSeeded();
-    const [organisations, authorisedUsers, organisationSettings, employees, leads] = await Promise.all([
+    const [
+      organisations,
+      authorisedUsers,
+      organisationSettings,
+      employees,
+      leads,
+      customers,
+      tasks,
+      todos,
+      calendarEvents,
+      reminders,
+      notifications,
+      marketingCampaigns,
+      callLogs,
+      notes,
+      invoices,
+      chatChannels,
+      chatMessages,
+      supportTickets,
+      automationWorkflows,
+      workflowRuns,
+      integrations,
+      activityLogs,
+      enquiries,
+      subscriptions,
+      billingHistory,
+      formFields,
+    ] = await Promise.all([
       prisma.organisation.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.authorisedUser.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.organisationSettings.findMany(),
       prisma.employee.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.lead.findMany({ orderBy: { createdAt: 'desc' } }),
-    ]);
-    const [customers, tasks, todos, calendarEvents, reminders] = await Promise.all([
       prisma.customer.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.task.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.todo.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.calendarEvent.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.reminder.findMany({ orderBy: { createdAt: 'desc' } }),
-    ]);
-    const [notifications, marketingCampaigns, callLogs, notes, invoices] = await Promise.all([
-      prisma.notification.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.notification.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
       prisma.marketingCampaign.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.callLog.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.note.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.invoice.findMany({ orderBy: { createdAt: 'desc' } }),
-    ]);
-    const [chatChannels, chatMessages, supportTickets, automationWorkflows, workflowRuns] = await Promise.all([
       prisma.chatChannel.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.chatMessage.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.supportTicket.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.automationWorkflow.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.workflowRun.findMany({ orderBy: { createdAt: 'desc' } }),
-    ]);
-    const [integrations, activityLogs, enquiries, subscriptions, billingHistory, formFields] = await Promise.all([
       prisma.integration.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.activityLog.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
       prisma.enquiry.findMany({ orderBy: { createdAt: 'desc' } }),

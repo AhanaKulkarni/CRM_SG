@@ -74,7 +74,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       let lastErr: any = null;
       for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 25000);
+        const timeoutId = setTimeout(() => controller.abort(), 45000);
         try {
           const res = await fetch('/api/crm/data', {
             cache: 'no-store',
@@ -152,7 +152,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       ) {
         fetchCrmData();
       }
-    }, 30000);
+    }, 60000);
     return () => clearInterval(timer);
   }, []);
 
