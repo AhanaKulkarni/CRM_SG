@@ -268,6 +268,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     let manualLogout = false;
     let proactiveTimer: ReturnType<typeof setTimeout> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let regWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
     let tokenExpiresAt = 0;
     let retryCount = 0;
     let lastRefreshAttemptAt = 0;
@@ -286,6 +287,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       if (retryTimer) {
         clearTimeout(retryTimer);
         retryTimer = null;
+      }
+      if (regWatchdogTimer) {
+        clearTimeout(regWatchdogTimer);
+        regWatchdogTimer = null;
+      }
+    };
+
+    const destroySdkClient = () => {
+      const existing = plivoClientRef.current;
+      if (existing) {
+        try {
+          existing.logout?.();
+        } catch {
+          // ignore cleanup errors
+        }
+        plivoClientRef.current = null;
       }
     };
 
@@ -379,6 +396,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           clearTimeout(retryTimer);
           retryTimer = null;
         }
+        if (regWatchdogTimer) {
+          clearTimeout(regWatchdogTimer);
+          regWatchdogTimer = null;
+        }
         setSdkReady(true);
         setSdkStatus('registered');
         if (latestUsername) setSdkIdentity(latestUsername);
@@ -387,6 +408,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
 
       client.on('onLoginFailed', (reason: any) => {
         if (!mounted || manualLogout) return;
+        if (regWatchdogTimer) {
+          clearTimeout(regWatchdogTimer);
+          regWatchdogTimer = null;
+        }
         const msg = String(reason || 'Plivo endpoint registration failed');
         setSdkReady(false);
         if (msg.includes('ACCESS_TOKEN_EXPIRED') || msg.includes('10006')) {
@@ -448,7 +473,9 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           if (!client.isRegistered?.()) {
             setSdkStatus('reconnecting');
             if (Date.now() >= tokenExpiresAt - 60_000) {
-              void refreshTokenAndLogin('connection_disconnected');
+              void refreshTokenAndLogin('connection_disconnected', { force: true });
+            } else {
+              scheduleRetry('WebRTC connection lost — reconnecting…');
             }
           }
         } else if (connState === 'connected' && client.isRegistered?.()) {
@@ -633,9 +660,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       lastRefreshAttemptAt = now;
 
       refreshPromise = (async () => {
-        const hasExistingClient = Boolean(plivoClientRef.current);
-        setSdkStatus(hasExistingClient ? 'reconnecting' : 'checking');
-        if (!hasExistingClient) setSdkError('');
+        const existingClient = plivoClientRef.current;
+        const alreadyRegistered = Boolean(existingClient?.isRegistered?.());
+        if (!alreadyRegistered) {
+          setSdkStatus(existingClient ? 'reconnecting' : 'checking');
+          if (!existingClient) setSdkError('');
+        }
 
         try {
           const res = await fetch('/api/plivo/token', {
@@ -684,6 +714,15 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           latestUsername = data.username || latestUsername;
           scheduleProactiveRefresh(Number(data.expiresIn) || 3600);
 
+          // Tear down stale unregistered SIP client on reconnect/retry so we don't reuse a wedged WebSocket
+          if (
+            plivoClientRef.current &&
+            !plivoClientRef.current.isRegistered?.() &&
+            ['backoff_retry', 'connection_disconnected', 'logout_token_expired', 'manual_retry', 'pre_call_reconnect'].includes(_trigger)
+          ) {
+            destroySdkClient();
+          }
+
           const client = await ensureSdkClient();
           if (!mounted || manualLogout) return;
 
@@ -706,8 +745,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
+          if (regWatchdogTimer) clearTimeout(regWatchdogTimer);
+          regWatchdogTimer = setTimeout(() => {
+            if (!mounted || manualLogout) return;
+            if (!plivoClientRef.current?.isRegistered?.()) {
+              destroySdkClient();
+              scheduleRetry('Plivo registration timed out — retrying with fresh token…');
+            }
+          }, 12000);
+
           const initiated = client.loginWithAccessToken(data.token);
           if (initiated === false && mounted) {
+            if (regWatchdogTimer) {
+              clearTimeout(regWatchdogTimer);
+              regWatchdogTimer = null;
+            }
             scheduleRetry('Plivo SDK rejected AccessToken format.');
           }
         } catch (err: any) {
@@ -899,7 +951,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       await refreshTokenFnRef.current('pre_call_check', { force: true });
     }
 
-    if (!sdkReady || !plivoClientRef.current) {
+    // Attempt automatic reconnect if SDK is disconnected/reconnecting before failing
+    if (
+      (!sdkReady || !plivoClientRef.current?.isRegistered?.()) &&
+      !['unauthorized', 'unconfigured'].includes(sdkStatus) &&
+      refreshTokenFnRef.current
+    ) {
+      await refreshTokenFnRef.current('pre_call_reconnect', { force: true });
+      for (let i = 0; i < 16; i++) {
+        if (plivoClientRef.current?.isRegistered?.()) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    if (!plivoClientRef.current || (!sdkReady && !plivoClientRef.current.isRegistered?.())) {
       setDialerOpen(true);
       setDialerMinimized(false);
       setManualNumber(cleanPhone);
