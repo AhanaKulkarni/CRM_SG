@@ -17,6 +17,8 @@ export async function POST(request: Request) {
       currentEmail,
       newName,
       newEmail,
+      newPhone,
+      newDesignation,
       newPassword,
       status,
     } = body || {};
@@ -68,6 +70,18 @@ export async function POST(request: Request) {
       userPatch.email = cleanNewEmail;
       empPatch.email = cleanNewEmail;
       changes.push(`email (${oldEmail} → ${cleanNewEmail})`);
+    }
+
+    if (typeof newPhone === 'string' && newPhone.trim() !== (targetUser?.phone || targetEmp?.phone || '')) {
+      userPatch.phone = newPhone.trim();
+      empPatch.phone = newPhone.trim();
+      changes.push('phone updated');
+    }
+
+    if (typeof newDesignation === 'string' && newDesignation.trim() && newDesignation.trim() !== (targetUser?.designation || targetEmp?.designation || '')) {
+      userPatch.designation = newDesignation.trim();
+      empPatch.designation = newDesignation.trim();
+      changes.push('designation updated');
     }
 
     let passwordReset = false;

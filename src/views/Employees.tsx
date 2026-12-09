@@ -47,7 +47,7 @@ export default function EmployeesView() {
   const [prof, setProf] = useState<any>(null);
   const [adding, setAdding] = useState(false);
   const [addingUser, setAddingUser] = useState(false);
-  const [userForm, setUserForm] = useState({ name: '', email: '', password: '', role: 'Caller', designation: 'Telecaller' });
+  const [userForm, setUserForm] = useState({ name: '', email: '', phone: '', password: '', role: 'Caller', designation: 'Telecaller' });
   const [showPw, setShowPw] = useState(false);
   const [userLoading, setUserLoading] = useState(false);
   const [editingAccount, setEditingAccount] = useState<any | null>(null);
@@ -122,7 +122,7 @@ export default function EmployeesView() {
         description: `They can now log in with ${data.user.email}`,
       });
       setAddingUser(false);
-      setUserForm({ name: '', email: '', password: '', role: 'Caller', designation: 'Telecaller' });
+      setUserForm({ name: '', email: '', phone: '', password: '', role: 'Caller', designation: 'Telecaller' });
       store.refresh();
     } catch (err: any) {
       toast.error(err.message);
@@ -519,17 +519,21 @@ export default function EmployeesView() {
         title="Add employee"
         fields={FIELDS.employees()}
         initial={{ status: 'Active', role: 'Caller', dept: 'Telecalling' }}
-        onSubmit={(v: any) => {
-          store.add('employees', {
-            attendance: 95,
-            score: 75,
-            leadsHandled: 0,
-            dealsWon: 0,
-            joined: todayIso,
-            color: '#6965ED',
-            ...v,
-          });
-          toast.success('Employee added');
+        onSubmit={async (v: any) => {
+          try {
+            await store.add('employees', {
+              attendance: 95,
+              score: 75,
+              leadsHandled: 0,
+              dealsWon: 0,
+              joined: todayIso,
+              color: '#6965ED',
+              ...v,
+            });
+            toast.success('Employee added');
+          } catch (err: any) {
+            toast.error(err?.message || 'Failed to add employee');
+          }
         }}
       />
 
@@ -579,6 +583,15 @@ export default function EmployeesView() {
               placeholder="e.g. Telecaller, Sales Executive"
               value={userForm.designation}
               onChange={(e) => setUserForm((f) => ({ ...f, designation: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-[#1C2433] mb-1">Phone Number</label>
+            <input
+              className="w-full h-9 rounded-lg border border-[#E1E5ED] px-3 text-sm outline-none focus:border-brand transition-colors"
+              placeholder="e.g. 8763234567"
+              value={userForm.phone}
+              onChange={(e) => setUserForm((f) => ({ ...f, phone: e.target.value }))}
             />
           </div>
           <div>

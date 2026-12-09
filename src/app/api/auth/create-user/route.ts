@@ -12,10 +12,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized. Admin or Developer access required.' }, { status: 403 });
     }
 
-    const { name, email, password, role = 'Caller', designation = 'Telecaller', assignedCallerId = '' } = await request.json();
+    const { name, email, password, role = 'Caller', designation = 'Telecaller', phone = '', assignedCallerId = '' } = await request.json();
 
-    if ((role === 'Developer' || role === 'Admin') && session.role !== 'Developer') {
-      return NextResponse.json({ error: 'Forbidden: Only Developer can assign Admin or Developer roles.' }, { status: 403 });
+    if (role === 'Developer' && session.role !== 'Developer') {
+      return NextResponse.json({ error: 'Forbidden: Only Developer can assign Developer role.' }, { status: 403 });
     }
 
     if (!name || !email || !password) {
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
       role,
       designation,
       assignedCallerId,
-      phone: '',
+      phone: String(phone || '').trim(),
       avatar: '',
       status: 'Active',
     });
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
         role,
         dept: role === 'Caller' ? 'Telecalling' : 'Sales',
         designation,
-        phone: '',
+        phone: String(phone || '').trim(),
         score: 100,
         status: 'Active',
         joined: new Date().toISOString().slice(0, 10),

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Upload,
@@ -718,13 +718,28 @@ export default function SettingsView() {
   const { state } = store;
   const [tab, setTab] = useState('Profile');
   const me = state.session || { name: 'Admin', email: 'admin@aetherx.app', role: 'Admin' };
+  const matchedEmp = (state.employees || []).find(
+    (e: any) =>
+      (me.email && e.email?.toLowerCase() === String(me.email).toLowerCase()) ||
+      (me.id && e.userId === me.id)
+  );
 
   const [prof, setProf] = useState({
     name: me.name || 'Admin',
     email: me.email || 'admin@aetherx.app',
-    phone: '+91 98765 43210',
-    title: 'Head of Operations',
+    phone: matchedEmp?.phone || me.phone || '',
+    title: matchedEmp?.designation || me.designation || 'Head of Operations',
   });
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    setProf((prev) => ({
+      name: me.name || prev.name,
+      email: me.email || prev.email,
+      phone: matchedEmp?.phone ?? me.phone ?? prev.phone ?? '',
+      title: matchedEmp?.designation || me.designation || prev.title,
+    }));
+  }, [me.name, me.email, me.phone, me.designation, matchedEmp?.phone, matchedEmp?.designation]);
 
   const [prefs, setPrefs] = useState({
     email: true,
@@ -780,12 +795,47 @@ export default function SettingsView() {
             </div>
             <Button
               data-testid="profile-save-btn"
-              onClick={() => {
-                store.set('session', { ...me, name: prof.name, email: prof.email });
-                toast.success('Profile details saved successfully');
+              disabled={savingProfile}
+              onClick={async () => {
+                setSavingProfile(true);
+                try {
+                  if (matchedEmp?.id) {
+                    await store.update('employees', matchedEmp.id, {
+                      name: prof.name,
+                      email: prof.email,
+                      phone: prof.phone,
+                      designation: prof.title,
+                    });
+                  }
+                  await fetch('/api/admin/manage-caller', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      userId: me.id,
+                      employeeId: matchedEmp?.id,
+                      currentEmail: me.email,
+                      newName: prof.name,
+                      newEmail: prof.email,
+                      newPhone: prof.phone,
+                      newDesignation: prof.title,
+                    }),
+                  }).catch(() => {});
+                  store.set('session', {
+                    ...me,
+                    name: prof.name,
+                    email: prof.email,
+                    phone: prof.phone,
+                    designation: prof.title,
+                  });
+                  toast.success('Profile details saved successfully');
+                } catch (err: any) {
+                  toast.error(err?.message || 'Failed to save profile');
+                } finally {
+                  setSavingProfile(false);
+                }
               }}
             >
-              Save profile
+              {savingProfile ? 'Saving…' : 'Save profile'}
             </Button>
           </div>
         )}
