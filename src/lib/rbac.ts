@@ -6,6 +6,36 @@ export const SHARED_PLIVO_NUMBER_DISPLAY = '+91 22 6985 7438';
 export const CALLER1_PLIVO_NUMBER = '+912269857438';
 export const CALLER2_PLIVO_NUMBER = '+912269874466';
 export const CALLER3_PLIVO_NUMBER = '+912269854754';
+export const OPERATIONAL_COMPANIES = ['BrainNeti', 'StartAppGuru'] as const;
+
+export function resolveUserOperationalCompany(
+  user: { id?: string; email?: string; name?: string; operationalCompany?: string } | null | undefined,
+  employees: Array<{ id?: string; email?: string; name?: string; operationalCompany?: string }> = []
+): string {
+  if (!user) return '';
+  const direct = String(user.operationalCompany || '').trim();
+  if (direct) return direct;
+  const emailLower = String(user.email || '').trim().toLowerCase();
+  const matched = employees.find(
+    (e) =>
+      (emailLower && String(e?.email || '').trim().toLowerCase() === emailLower) ||
+      (user.id && e?.id === user.id) ||
+      (user.name && String(e?.name || '').trim().toLowerCase() === String(user.name).trim().toLowerCase())
+  );
+  return String(matched?.operationalCompany || '').trim();
+}
+
+export function isRecordAllowedForCallerCompany(
+  recordCompany: string | null | undefined,
+  callerCompany: string
+): boolean {
+  if (!callerCompany) return true;
+  const rc = String(recordCompany || '').trim();
+  // Unmapped records ('' = Admin review) are allowed ONLY if already owned by the caller;
+  // records mapped to the OTHER company are strictly blocked.
+  if (!rc) return true;
+  return rc.toLowerCase() === callerCompany.toLowerCase();
+}
 
 export function formatPlivoNumber(num: string): string {
   const digits = (num || '').replace(/\D/g, '');

@@ -10,16 +10,18 @@ function parseReminderIstTimestamp(due?: string, time?: string): number | null {
   return Number.isNaN(ts) ? null : ts;
 }
 
-export async function POST() {
+async function processDueReminders(req?: Request) {
   try {
-    const session = await getSessionUser();
-    if (!session) {
+    const isCron = Boolean(req?.headers.get('x-vercel-cron'));
+    const session = isCron ? null : await getSessionUser();
+    if (!isCron && !session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const [reminders, users] = await Promise.all([
+    const [reminders, users, notifications] = await Promise.all([
       dbRepo.get('reminders'),
       dbRepo.get('authorisedUsers'),
+      dbRepo.get('notifications'),
     ]);
 
     const now = Date.now();
@@ -31,6 +33,25 @@ export async function POST() {
       if (ts === null) return false;
       return ts - now <= thirtyMinsMs;
     });
+
+    // Persist deduplicated in-app notifications server-side even when callers are logged out
+    let inAppCreated = 0;
+    for (const r of dueReminders.slice(0, 25)) {
+      const notifId = `notif-rem-${r.id}`;
+      const exists = (notifications || []).some((n: any) => n.id === notifId);
+      if (!exists) {
+        const isOverdue = (parseReminderIstTimestamp(r.due, r.time) || now) < now;
+        await dbRepo.insert('notifications', {
+          id: notifId,
+          title: isOverdue ? `Overdue follow-up: ${r.title}` : `Upcoming follow-up: ${r.title}`,
+          body: `Owner: ${r.owner || 'Unassigned'} · Due ${r.due} ${r.time || '11:00'} IST`,
+          type: 'followup_reminder',
+          read: false,
+          time: new Date().toISOString(),
+        }).catch(() => {});
+        inAppCreated++;
+      }
+    }
 
     const resendKey = process.env.RESEND_API_KEY;
     const fromEmail = process.env.REMINDER_FROM_EMAIL || 'AetherX CRM <onboarding@resend.dev>';
@@ -105,6 +126,7 @@ export async function POST() {
       success: true,
       emailStatus: failed > 0 && sent === 0 ? 'Failed' : sent > 0 ? 'Sent' : 'Not Configured',
       dueCount: dueReminders.length,
+      inAppCreated,
       sent,
       failed,
       results,
@@ -112,4 +134,12 @@ export async function POST() {
   } catch (error: any) {
     return NextResponse.json({ error: error?.message || 'Failed to process reminder notifications' }, { status: 500 });
   }
+}
+
+export async function GET(req: Request) {
+  return processDueReminders(req);
+}
+
+export async function POST(req: Request) {
+  return processDueReminders(req);
 }

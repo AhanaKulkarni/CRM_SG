@@ -54,6 +54,19 @@ function sanitizeRecord(collection: string, item: any) {
     base.recordingDuration = Number(base.recordingDuration) || 0;
     base.date = base.date || new Date().toISOString().slice(0, 10);
   }
+  if (collection === 'campaigns') {
+    base.assignedCallers = Array.isArray(base.assignedCallers) ? base.assignedCallers : [];
+    base.budget = Number(base.budget) || 0;
+    base.spend = Number(base.spend) || 0;
+    base.leads = Number(base.leads) || 0;
+    base.conversions = Number(base.conversions) || 0;
+    base.revenue = Number(base.revenue) || 0;
+  }
+  if (collection === 'reminders') {
+    base.done = Boolean(base.done);
+    base.auto = Boolean(base.auto);
+    base.acknowledged = Boolean(base.acknowledged);
+  }
   return base;
 }
 

@@ -490,21 +490,69 @@ export function RemindersView() {
           entity="Reminder"
           addLabel="New reminder"
           fields={FIELDS.reminders(state)}
-          defaults={{ type: 'Follow-up', due: futureIso, time: '10:00', done: false, auto: false }}
+          defaults={{ type: 'Follow-up', due: futureIso, time: '10:00', done: false, auto: false, acknowledged: false }}
           searchKeys={['title', 'owner']}
-          filters={[{ key: 'type', label: 'types', options: ['Follow-up', 'Deadline', 'Payment', 'Meeting'] }]}
+          filters={[
+            { key: 'type', label: 'types', options: ['Follow-up', 'Deadline', 'Payment', 'Meeting'] },
+            {
+              key: 'scheduleBucket',
+              label: 'schedule',
+              options: ['Today', 'Overdue', 'Upcoming', 'Completed'],
+              match: (r: any, val: string) => {
+                if (val === 'Completed') return Boolean(r.done);
+                if (r.done) return false;
+                if (val === 'Today') return r.due === todayIso;
+                if (val === 'Overdue') return Boolean(r.due && r.due < todayIso);
+                if (val === 'Upcoming') return Boolean(!r.due || r.due > todayIso);
+                return true;
+              },
+            },
+          ]}
           rowActions={(r: any) => (
-            <button
-              data-testid={`reminder-done-${r.id}`}
-              onClick={() => {
-                store.update('reminders', r.id, { done: !r.done });
-                toast.success(r.done ? 'Marked pending' : 'Reminder completed');
-              }}
-              className="p-1.5 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-50"
-              title="Toggle status"
-            >
-              <Check className="w-3.5 h-3.5" />
-            </button>
+            <div className="inline-flex items-center gap-1">
+              {!r.done && !r.acknowledged && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await store.update('reminders', r.id, { acknowledged: true });
+                    toast.success('Reminder acknowledged');
+                  }}
+                  className="px-2 py-0.5 rounded text-[11px] bg-brand/10 text-brand hover:bg-brand/20 font-medium"
+                  title="Acknowledge reminder"
+                >
+                  Ack
+                </button>
+              )}
+              {!r.done && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextDate = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+                    await store.update('reminders', r.id, { due: nextDate, acknowledged: false });
+                    toast.success(`Rescheduled to ${fmtDate(nextDate)}`);
+                  }}
+                  className="px-2 py-0.5 rounded text-[11px] bg-slate-100 text-[#1C2433] hover:bg-slate-200 font-medium"
+                  title="Reschedule +1 day"
+                >
+                  +1d
+                </button>
+              )}
+              <button
+                data-testid={`reminder-done-${r.id}`}
+                onClick={async () => {
+                  const nextDone = !r.done;
+                  await store.update('reminders', r.id, {
+                    done: nextDone,
+                    completedAt: nextDone ? new Date().toISOString() : '',
+                  });
+                  toast.success(nextDone ? 'Reminder completed' : 'Marked pending');
+                }}
+                className="p-1.5 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-emerald-50"
+                title="Toggle complete"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
           columns={[
             {

@@ -614,6 +614,31 @@ export function LeadsView() {
               }
               filters={[
                 {
+                  key: 'operationalCompany',
+                  label: 'company',
+                  options: ['BrainNeti', 'StartAppGuru', 'Needs Review'],
+                  match: (l: any, val: string) =>
+                    val === 'Needs Review'
+                      ? !l.operationalCompany
+                      : String(l.operationalCompany || '').toLowerCase() === val.toLowerCase(),
+                },
+                {
+                  key: 'campaignName',
+                  label: 'campaigns',
+                  options: Array.from(
+                    new Set([
+                      ...(state.campaigns || []).map((c: any) => c.name).filter(Boolean),
+                      ...leads.map((l: any) => l.campaignName).filter(Boolean),
+                    ])
+                  ),
+                },
+                {
+                  key: 'city',
+                  label: 'locations',
+                  options: Array.from(new Set(leads.map((l: any) => l.city || l.state).filter(Boolean))),
+                  match: (l: any, val: string) => l.city === val || l.state === val,
+                },
+                {
                   key: 'category',
                   label: 'categories',
                   options: Array.from(new Set(leads.map((l: any) => getLeadCategory(l)).filter(Boolean))),
@@ -662,6 +687,31 @@ export function LeadsView() {
                       <UserCheck className="w-3.5 h-3.5" />
                       Bulk Assign
                     </Button>
+                    {(['BrainNeti', 'StartAppGuru'] as const).map((comp) => (
+                      <Button
+                        key={comp}
+                        size="sm"
+                        variant="secondary"
+                        data-testid={`bulk-map-${comp.toLowerCase()}`}
+                        onClick={async () => {
+                          const res = await fetch('/api/crm/leads/bulk-company', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ leadIds: selectedLeadIds, operationalCompany: comp }),
+                          });
+                          const d = await res.json().catch(() => ({}));
+                          if (res.ok) {
+                            toast.success(`Mapped ${d.updatedCount} lead(s) to ${comp}`);
+                            setSelectedLeadIds([]);
+                            await store.refresh();
+                          } else {
+                            toast.error(d.error || 'Company mapping failed');
+                          }
+                        }}
+                      >
+                        Map → {comp}
+                      </Button>
+                    ))}
                     <Button
                       size="sm"
                       variant="secondary"

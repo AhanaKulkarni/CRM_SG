@@ -175,8 +175,11 @@ export default function MarketingView() {
         title="Campaigns"
         fields={FIELDS.campaigns()}
         defaults={{
-          status: 'Scheduled',
-          budget: 100000,
+          operationalCompany: 'BrainNeti',
+          leadSource: 'Website',
+          channel: 'Website',
+          status: 'Active',
+          budget: 0,
           spend: 0,
           leads: 0,
           conversions: 0,
@@ -184,12 +187,17 @@ export default function MarketingView() {
           start: todayIso,
           end: future30Days,
         }}
-        searchKeys={['name', 'channel']}
+        searchKeys={['name', 'operationalCompany', 'leadSource', 'channel']}
         filters={[
+          {
+            key: 'operationalCompany',
+            label: 'company',
+            options: ['BrainNeti', 'StartAppGuru'],
+          },
           {
             key: 'channel',
             label: 'channels',
-            options: ['Facebook', 'Instagram', 'Google Ads', 'Email', 'WhatsApp', 'LinkedIn'],
+            options: ['Facebook', 'Instagram', 'Google Ads', 'Website', 'Email', 'WhatsApp', 'LinkedIn', 'Referral'],
           },
           {
             key: 'status',
@@ -204,48 +212,79 @@ export default function MarketingView() {
             render: (x: any) => (
               <div>
                 <p className="font-semibold text-[#1C2433]">{x.name}</p>
-                <p className="text-xs text-[#778196]">
+                {x.description && <p className="text-[11px] text-[#778196] line-clamp-1">{x.description}</p>}
+                <p className="text-[11px] text-[#778196]">
                   {fmtDate(x.start)} – {fmtDate(x.end)}
                 </p>
               </div>
             ),
           },
-          { key: 'channel', label: 'Channel' },
+          {
+            key: 'operationalCompany',
+            label: 'Company',
+            render: (x: any) => (
+              <Badge tone={x.operationalCompany === 'BrainNeti' ? 'info' : 'brand'}>
+                {x.operationalCompany || 'Unassigned'}
+              </Badge>
+            ),
+          },
+          {
+            key: 'leadSource',
+            label: 'Source',
+            render: (x: any) => x.leadSource || x.channel || '—',
+          },
           {
             key: 'status',
             label: 'Status',
             render: (x: any) => <Badge>{x.status}</Badge>,
           },
           {
-            key: 'spend',
-            label: 'Budget used',
-            render: (x: any) => (
-              <div className="w-32">
-                <div className="flex justify-between text-xs mb-1">
-                  <span>{inr(x.spend)}</span>
-                  <span className="text-slate-400">
-                    {Math.round((Number(x.spend || 0) / Math.max(1, Number(x.budget || 1))) * 100)}%
-                  </span>
-                </div>
-                <Progress value={(Number(x.spend || 0) / Math.max(1, Number(x.budget || 1))) * 100} />
-              </div>
-            ),
-          },
-          { key: 'leads', label: 'Leads', render: (x: any) => x.leads || 0 },
-          { key: 'conversions', label: 'Conv.', render: (x: any) => x.conversions || 0 },
-          { key: 'revenue', label: 'Revenue', render: (x: any) => inr(x.revenue) },
-          {
-            key: 'roi',
-            label: 'ROI',
+            key: 'leads',
+            label: 'Leads / Calls',
             render: (x: any) => {
-              const r = Math.round(
-                ((Number(x.revenue || 0) - Number(x.spend || 0)) / Math.max(1, Number(x.spend || 1))) * 100
+              const campLeads = leads.filter(
+                (l: any) => l.campaignId === x.id || (x.name && l.campaignName === x.name)
               );
+              const leadIds = new Set(campLeads.map((l: any) => l.id));
+              const campCalls = (state.calls || []).filter(
+                (c: any) => c.campaignId === x.id || (c.leadId && leadIds.has(c.leadId))
+              ).length;
               return (
-                <span className={r >= 0 ? 'text-emerald-600 font-semibold' : 'text-red-500 font-semibold'}>
-                  {r}%
+                <span className="tabular-nums font-medium">
+                  {campLeads.length} leads · {campCalls} calls
                 </span>
               );
+            },
+          },
+          {
+            key: 'conversions',
+            label: 'Int. / Conv.',
+            render: (x: any) => {
+              const campLeads = leads.filter(
+                (l: any) => l.campaignId === x.id || (x.name && l.campaignName === x.name)
+              );
+              const interested = campLeads.filter((l: any) => l.status === 'Interested').length;
+              const converted = campLeads.filter((l: any) => ['Converted', 'Won'].includes(l.status)).length;
+              return (
+                <span className="tabular-nums">
+                  <span className="text-[#26A879] font-medium">{interested} int</span> ·{' '}
+                  <span className="font-semibold text-[#1C2433]">{converted} conv</span>
+                </span>
+              );
+            },
+          },
+          {
+            key: 'followups',
+            label: 'Pending F-ups',
+            render: (x: any) => {
+              const campLeads = leads.filter(
+                (l: any) => l.campaignId === x.id || (x.name && l.campaignName === x.name)
+              );
+              const leadIds = new Set(campLeads.map((l: any) => l.id));
+              const pendingFu = (state.reminders || []).filter(
+                (r: any) => !r.done && ((r.leadId && leadIds.has(r.leadId)) || (x.name && r.related === x.name))
+              ).length;
+              return <span className="tabular-nums">{pendingFu}</span>;
             },
           },
         ]}

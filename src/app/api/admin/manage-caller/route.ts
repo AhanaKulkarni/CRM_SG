@@ -19,6 +19,7 @@ export async function POST(request: Request) {
       newEmail,
       newPhone,
       newDesignation,
+      operationalCompany,
       newPassword,
       status,
     } = body || {};
@@ -82,6 +83,15 @@ export async function POST(request: Request) {
       userPatch.designation = newDesignation.trim();
       empPatch.designation = newDesignation.trim();
       changes.push('designation updated');
+    }
+
+    if (typeof operationalCompany === 'string' && ['', 'BrainNeti', 'StartAppGuru'].includes(operationalCompany.trim())) {
+      const nextComp = operationalCompany.trim();
+      if (nextComp !== (targetUser?.operationalCompany || targetEmp?.operationalCompany || '')) {
+        userPatch.operationalCompany = nextComp;
+        empPatch.operationalCompany = nextComp;
+        changes.push(`company → ${nextComp || 'Unassigned'}`);
+      }
     }
 
     let passwordReset = false;

@@ -30,6 +30,7 @@ export const SALES_DISPOSITIONS = [
   'Do Not Call',
   'Pending Classification',
 ];
+export const OPERATIONAL_COMPANIES = ['BrainNeti', 'StartAppGuru'] as const;
 export const DEPTS = ['Sales', 'Marketing', 'Support', 'Telecalling', 'Finance', 'Operations'];
 export const ROLES = ['Admin', 'Caller'];
 export const CITIES = ['Mumbai', 'Bengaluru', 'Delhi', 'Pune', 'Hyderabad', 'Chennai', 'Ahmedabad', 'Kolkata', 'Jaipur', 'Kochi'];
@@ -46,8 +47,13 @@ export const FIELDS = {
     { key: 'status', label: 'Stage', type: 'select', options: STAGES },
     { key: 'priority', label: 'Priority', type: 'select', options: PRIORITIES },
     { key: 'owner', label: 'Assigned to', type: 'select', options: emp(s) },
-    { key: 'value', label: 'Deal value (₹)', type: 'number' },
+    { key: 'operationalCompany', label: 'Operational Company', type: 'select', options: [...OPERATIONAL_COMPANIES] },
+    { key: 'campaignName', label: 'Campaign', type: 'select', options: (s?.campaigns || []).map((c: any) => c.name).filter(Boolean) },
+    { key: 'country', label: 'Country' },
+    { key: 'state', label: 'State' },
     { key: 'city', label: 'City' },
+    { key: 'pincode', label: 'Pincode' },
+    { key: 'locality', label: 'Area / Locality' },
   ],
   customers: (s: any) => [
     { key: 'name', label: 'Contact name', required: true },
@@ -96,6 +102,7 @@ export const FIELDS = {
     { key: 'dept', label: 'Department', type: 'select', options: DEPTS },
     { key: 'designation', label: 'Designation' },
     { key: 'role', label: 'Role', type: 'select', options: ROLES },
+    { key: 'operationalCompany', label: 'Operational Company', type: 'select', options: [...OPERATIONAL_COMPANIES] },
     { key: 'status', label: 'Status', type: 'select', options: ['Active', 'On Leave', 'Inactive'] },
     { key: 'location', label: 'Location' },
   ],
@@ -108,15 +115,13 @@ export const FIELDS = {
   ],
   campaigns: () => [
     { key: 'name', label: 'Campaign name', required: true, full: true },
-    { key: 'channel', label: 'Channel', type: 'select', options: ['Facebook', 'Instagram', 'Google Ads', 'Email', 'WhatsApp', 'LinkedIn'] },
+    { key: 'operationalCompany', label: 'Company', type: 'select', options: [...OPERATIONAL_COMPANIES], required: true },
+    { key: 'leadSource', label: 'Lead source', type: 'select', options: SOURCES },
+    { key: 'channel', label: 'Channel', type: 'select', options: ['Facebook', 'Instagram', 'Google Ads', 'Website', 'Email', 'WhatsApp', 'LinkedIn', 'Referral'] },
     { key: 'status', label: 'Status', type: 'select', options: ['Active', 'Paused', 'Scheduled', 'Completed'] },
-    { key: 'budget', label: 'Budget (₹)', type: 'number' },
-    { key: 'spend', label: 'Spend (₹)', type: 'number' },
-    { key: 'leads', label: 'Leads', type: 'number' },
-    { key: 'conversions', label: 'Conversions', type: 'number' },
-    { key: 'revenue', label: 'Revenue (₹)', type: 'number' },
-    { key: 'start', label: 'Start', type: 'date' },
-    { key: 'end', label: 'End', type: 'date' },
+    { key: 'start', label: 'Start date', type: 'date' },
+    { key: 'end', label: 'End date', type: 'date' },
+    { key: 'description', label: 'Description', type: 'textarea', full: true },
   ],
   calls: (s: any) => [
     { key: 'contact', label: 'Contact', required: true },

@@ -76,8 +76,10 @@ const RANGES: Record<string, number> = { '7D': 7, '30D': 30, '90D': 12, '12M': 1
 export const SOURCE_COLORS = ['#6965ED', '#8B83F6', '#26A879', '#E7A23A', '#0EA5E9', '#EC4899', '#778196'];
 
 export default function OverviewView() {
-  const { state } = useStore();
+  const store = useStore();
+  const { state } = store;
   const [range, setRange] = useState('12M');
+  const [companyFilter, setCompanyFilter] = useState<'ALL' | 'BrainNeti' | 'StartAppGuru' | 'UNMAPPED'>('ALL');
   const [selectedCaller, setSelectedCaller] = useState<string>('ALL');
   const [callDatePreset, setCallDatePreset] = useState<DateFilterPreset>('today');
   const [callCustomStart, setCallCustomStart] = useState<string>(() => toIstDateKey(new Date()));
@@ -89,18 +91,53 @@ export default function OverviewView() {
   const isCaller = state.session?.role === 'Caller';
   const currentUserName = state.session?.name || '';
 
+  const employees = state.employees || [];
   const rawLeads = state.leads || [];
-  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUserName) : rawLeads;
+  const callerCompanyOwners = useMemo(() => {
+    const set = new Set<string>();
+    if (companyFilter === 'ALL' || companyFilter === 'UNMAPPED') return set;
+    for (const e of employees) {
+      if (String(e?.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase()) {
+        if (e.name) set.add(e.name);
+      }
+    }
+    return set;
+  }, [employees, companyFilter]);
+
+  const leads = useMemo(() => {
+    if (isCaller) return rawLeads.filter((l: any) => l.owner === currentUserName || isLeadOwnedByUser(l, state.session, employees));
+    if (companyFilter === 'ALL') return rawLeads;
+    if (companyFilter === 'UNMAPPED') return rawLeads.filter((l: any) => !l.operationalCompany);
+    return rawLeads.filter(
+      (l: any) =>
+        String(l.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase() ||
+        (!l.operationalCompany && l.owner && callerCompanyOwners.has(l.owner))
+    );
+  }, [rawLeads, isCaller, currentUserName, state.session, employees, companyFilter, callerCompanyOwners]);
+
+  const unmappedLeadsCount = useMemo(
+    () => rawLeads.filter((l: any) => !l.operationalCompany).length,
+    [rawLeads]
+  );
+
   const customers = state.customers || [];
   const invoices = state.invoices || [];
   const tasks = state.tasks || [];
   const events = state.events || [];
-  const employees = state.employees || [];
   const activity = state.activity || [];
   const rawCalls = state.calls || [];
-  const calls = isCaller
-    ? rawCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUserName)
-    : rawCalls;
+  const calls = useMemo(() => {
+    if (isCaller) {
+      return rawCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUserName);
+    }
+    if (companyFilter === 'ALL') return rawCalls;
+    if (companyFilter === 'UNMAPPED') return rawCalls.filter((c: any) => !c.operationalCompany);
+    return rawCalls.filter(
+      (c: any) =>
+        String(c.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase() ||
+        (!c.operationalCompany && c.agent && callerCompanyOwners.has(c.agent))
+    );
+  }, [rawCalls, isCaller, state.session?.id, currentUserName, companyFilter, callerCompanyOwners]);
   const notifications = state.notifications || [];
   const reminders = state.reminders || [];
 
@@ -366,9 +403,21 @@ export default function OverviewView() {
     <div className="space-y-5">
       <PageHeader
         title={`Good ${greeting}, ${userName}`}
-        subtitle="Real-time overview across leads, telecalling, team tasks and pipeline revenue."
+        subtitle={`Real-time overview across BrainNeti & StartAppGuru${state.lastSyncAt ? ` · Synced ${new Date(state.lastSyncAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST` : ''}`}
         actions={
           <>
+            <select
+              aria-label="Filter dashboard by company"
+              data-testid="company-switcher"
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value as any)}
+              className="h-9 rounded-xl neu-inset px-3 text-xs font-semibold text-[#1C2433] outline-none"
+            >
+              <option value="ALL">All Companies ({rawLeads.length})</option>
+              <option value="BrainNeti">BrainNeti</option>
+              <option value="StartAppGuru">StartAppGuru</option>
+              <option value="UNMAPPED">Needs Review ({unmappedLeadsCount})</option>
+            </select>
             <Segmented
               testid="overview-range"
               options={Object.keys(RANGES)}
@@ -456,7 +505,14 @@ export default function OverviewView() {
         />
         <div className="px-5 pb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {employees
-            .filter((e: any) => e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller'))
+            .filter((e: any) => {
+              const isC = e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller');
+              if (!isC) return false;
+              if (companyFilter === 'BrainNeti' || companyFilter === 'StartAppGuru') {
+                return String(e.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase();
+              }
+              return true;
+            })
             .map((caller: any) => {
               const callerCalls = rawCalls.filter(
                 (c: any) =>
@@ -469,12 +525,16 @@ export default function OverviewView() {
               const cm = computeCallMetrics(callerCalls);
               const assignedCount = rawLeads.filter((l: any) => isLeadOwnedByUser(l, caller, employees)).length;
               return (
-                <button
+                <div
                   key={caller.id}
-                  type="button"
                   onClick={() => setActiveCallerModal(caller)}
                   data-testid={`open-caller-dashboard-${caller.id}`}
-                  className="text-left p-4 rounded-2xl bg-white/80 border border-[#E1E5ED] shadow-sm hover:border-brand/50 hover:shadow-md transition-all group flex flex-col justify-between gap-3"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') setActiveCallerModal(caller);
+                  }}
+                  className="cursor-pointer text-left p-4 rounded-2xl bg-white/80 border border-[#E1E5ED] shadow-sm hover:border-brand/50 hover:shadow-md transition-all group flex flex-col justify-between gap-3"
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
@@ -489,8 +549,35 @@ export default function OverviewView() {
                       </div>
                       <ArrowUpRight className="w-4 h-4 text-[#778196] group-hover:text-brand shrink-0 mt-0.5 transition-colors" />
                     </div>
-                    <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <Badge tone={live.tone}>{live.label}</Badge>
+                      <select
+                        aria-label={`Assign company for ${caller.name}`}
+                        data-testid={`caller-company-select-${caller.id}`}
+                        value={caller.operationalCompany || ''}
+                        onClick={(ev) => ev.stopPropagation()}
+                        onChange={async (ev) => {
+                          ev.stopPropagation();
+                          const nextCompany = ev.target.value;
+                          const res = await fetch('/api/admin/manage-caller', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              employeeId: caller.id,
+                              currentEmail: caller.email,
+                              operationalCompany: nextCompany,
+                            }),
+                          });
+                          if (res.ok) {
+                            await store.refresh();
+                          }
+                        }}
+                        className="h-6 rounded-lg border border-[#E1E5ED] bg-white px-1.5 text-[11px] font-medium text-[#1C2433] outline-none"
+                      >
+                        <option value="">Unmapped Company</option>
+                        <option value="BrainNeti">BrainNeti</option>
+                        <option value="StartAppGuru">StartAppGuru</option>
+                      </select>
                     </div>
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-[11px] p-2.5 rounded-xl bg-[#F4F6FA] border border-[#E1E5ED]/80">
@@ -511,7 +598,7 @@ export default function OverviewView() {
                       <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">{assignedCount}</p>
                     </div>
                   </div>
-                </button>
+                </div>
               );
             })}
         </div>

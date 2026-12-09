@@ -2,7 +2,12 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { localDb } from '@/db';
 import { dbRepo } from '@/db/repo';
-import { getAuthorizedPlivoCallerId, isLeadOwnedByUser } from '@/lib/rbac';
+import {
+  getAuthorizedPlivoCallerId,
+  isLeadOwnedByUser,
+  isRecordAllowedForCallerCompany,
+  resolveUserOperationalCompany,
+} from '@/lib/rbac';
 import { deduplicateCalls } from '@/lib/callAnalytics';
 
 export const dynamic = 'force-dynamic';
@@ -51,10 +56,15 @@ export async function GET() {
 
   const isCaller = user.role === 'Caller';
   const callerName = user.name;
+  const callerCompany = resolveUserOperationalCompany(user, [...(all.authorisedUsers || []), ...(all.employees || [])]);
 
-  // Strict caller scoping: Callers see ONLY leads explicitly assigned to them (never unassigned or others' leads)
+  // Strict caller scoping: Callers see ONLY leads explicitly assigned to them AND matching their operational company
   const scopedLeads = isCaller
-    ? (all.leads || []).filter((l: any) => isLeadOwnedByUser(l, user, all.employees || []))
+    ? (all.leads || []).filter(
+        (l: any) =>
+          isLeadOwnedByUser(l, user, all.employees || []) &&
+          isRecordAllowedForCallerCompany(l.operationalCompany, callerCompany)
+      )
     : all.leads || [];
 
   const userDisplayById = new Map<string, string>();
@@ -117,9 +127,10 @@ export async function GET() {
   const scopedCalls = isCaller
     ? normalizedCalls.filter(
         (c: any) =>
-          c.employeeId === user.id ||
-          c.agent === callerName ||
-          (myDidDigits && String(c.callerId || '').replace(/\D/g, '').slice(-10) === myDidDigits)
+          (c.employeeId === user.id ||
+            c.agent === callerName ||
+            (myDidDigits && String(c.callerId || '').replace(/\D/g, '').slice(-10) === myDidDigits)) &&
+          isRecordAllowedForCallerCompany(c.operationalCompany, callerCompany)
       )
     : normalizedCalls;
 
@@ -159,8 +170,25 @@ export async function GET() {
       )
     : all.chatMessages || [];
 
+  const scopedCampaigns = isCaller
+    ? (all.marketingCampaigns || []).filter((c: any) => {
+        if (callerCompany && c.operationalCompany) {
+          return String(c.operationalCompany).toLowerCase() === callerCompany.toLowerCase();
+        }
+        return Array.isArray(c.assignedCallers) && c.assignedCallers.includes(callerName);
+      })
+    : all.marketingCampaigns || [];
+
+  const scopedReminders = isCaller
+    ? (all.reminders || []).filter(
+        (r: any) =>
+          (r.owner === callerName || !r.owner) &&
+          isRecordAllowedForCallerCompany(r.operationalCompany, callerCompany)
+      )
+    : all.reminders || [];
+
   return NextResponse.json({
-    session: user,
+    session: { ...user, operationalCompany: callerCompany },
     brand,
     bot,
     orgs: all.organisations || [],
@@ -170,9 +198,9 @@ export async function GET() {
     tasks: scopedTasks,
     todos: all.todos || [],
     events: all.calendarEvents || [],
-    reminders: all.reminders || [],
+    reminders: scopedReminders,
     notifications: scopedNotifications,
-    campaigns: all.marketingCampaigns || [],
+    campaigns: scopedCampaigns,
     calls: scopedCalls,
     notes: all.notes || [],
     invoices: all.invoices || [],
