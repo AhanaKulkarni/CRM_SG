@@ -57,11 +57,10 @@ export async function GET(request: Request) {
     const dateTo = (searchParams.get('dateTo') || '').trim();
     const search = (searchParams.get('search') || '').trim().toLowerCase();
 
-    const [allLeads, employees, authorisedUsers, campaigns] = await Promise.all([
+    const [allLeads, employees, authorisedUsers] = await Promise.all([
       dbRepo.get('leads'),
       dbRepo.get('employees'),
       dbRepo.get('authorisedUsers'),
-      dbRepo.get('campaigns'),
     ]);
 
     const callerCompany = resolveUserOperationalCompany(user, [
@@ -98,10 +97,7 @@ export async function GET(request: Request) {
     const facets = {
       companies: ['BrainNeti', 'StartAppGuru', 'Needs Review'],
       campaigns: Array.from(
-        new Set([
-          ...(campaigns || []).map((c: any) => c.name).filter(Boolean),
-          ...permitted.map((l: any) => l.campaignName).filter(Boolean),
-        ])
+        new Set(permitted.map((l: any) => l.campaignName).filter(Boolean))
       ),
       locations: Array.from(
         new Set(
