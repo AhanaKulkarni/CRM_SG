@@ -14,6 +14,15 @@ export async function POST(request: Request) {
     const rows = Array.isArray(body?.rows) ? body.rows : [];
     const defaultOwner = typeof body?.defaultOwner === 'string' ? body.defaultOwner.trim() : '';
     const defaultCategory = typeof body?.defaultCategory === 'string' ? body.defaultCategory.trim() : '';
+    const defaultOperationalCompanyRaw =
+      typeof body?.defaultOperationalCompany === 'string' ? body.defaultOperationalCompany.trim() : '';
+    const normalizeOpCompany = (val: string): string => {
+      const low = val.trim().toLowerCase();
+      if (low === 'brainneti' || low.includes('brainneti')) return 'BrainNeti';
+      if (low === 'startappguru' || low.includes('startappguru')) return 'StartAppGuru';
+      return '';
+    };
+    const defaultOperationalCompany = normalizeOpCompany(defaultOperationalCompanyRaw || defaultCategory);
     const duplicateMode: 'skip' | 'update_blank' =
       body?.duplicateMode === 'update_blank' ? 'update_blank' : 'skip';
 
@@ -41,11 +50,18 @@ export async function POST(request: Request) {
 
       const owner = isCaller ? user.name : String(rawLead.owner || defaultOwner || '').trim();
       const category = String(rawLead.category || defaultCategory || '').trim();
+      const companyVal = String(rawLead.company || category || 'Direct Lead').trim() || 'Direct Lead';
+      const opCompany =
+        normalizeOpCompany(String(rawLead.operationalCompany || '')) ||
+        normalizeOpCompany(companyVal) ||
+        normalizeOpCompany(category) ||
+        defaultOperationalCompany;
       const candidate = {
         ...rawLead,
         name: String(rawLead.name || '').trim(),
-        company: String(rawLead.company || category || 'Direct Lead').trim() || 'Direct Lead',
+        company: companyVal,
         ...(category ? { category } : {}),
+        ...(opCompany ? { operationalCompany: opCompany } : {}),
         email: String(rawLead.email || '').trim(),
         phone: String(rawLead.phone || '').trim(),
         city: String(rawLead.city || '').trim(),

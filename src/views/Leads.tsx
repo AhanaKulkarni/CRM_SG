@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useParams } from 'next/navigation';
+import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -178,7 +178,45 @@ export function LeadsView() {
   const call = useCall();
   const { state } = store;
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [view, setView] = useState('List');
+
+  // Server-side filtered & paginated leads state (persisted in URL query params)
+  const [leadPage, setLeadPage] = useState<number>(() => Math.max(1, Number(searchParams.get('page') || 1)));
+  const [leadPageSize, setLeadPageSize] = useState<number>(() => {
+    const raw = Number(searchParams.get('pageSize') || 50);
+    return [25, 50, 100, 200].includes(raw) ? raw : 50;
+  });
+  const [leadSearch, setLeadSearch] = useState<string>(() => searchParams.get('search') || '');
+  const [leadFilters, setLeadFilters] = useState<Record<string, string>>(() => ({
+    operationalCompany: searchParams.get('company') || '',
+    campaignName: searchParams.get('campaign') || '',
+    city: searchParams.get('location') || '',
+    category: searchParams.get('category') || '',
+    status: searchParams.get('status') || '',
+    source: searchParams.get('source') || '',
+    priority: searchParams.get('priority') || '',
+    owner: searchParams.get('owner') || '',
+    assignedState: searchParams.get('assignedState') || '',
+  }));
+  const [dateFrom, setDateFrom] = useState<string>(() => searchParams.get('dateFrom') || '');
+  const [dateTo, setDateTo] = useState<string>(() => searchParams.get('dateTo') || '');
+  const [serverItems, setServerItems] = useState<any[] | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(0);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(1);
+  const [serverSummary, setServerSummary] = useState<{
+    total: number;
+    open: number;
+    contacted: number;
+    won: number;
+    highPriority: number;
+    assigned: number;
+    unassigned: number;
+  } | null>(null);
+  const [serverFacets, setServerFacets] = useState<any>(null);
+  const [leadsLoading, setLeadsLoading] = useState<boolean>(true);
+  const [reloadTick, setReloadTick] = useState<number>(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const [owner, setOwner] = useState('');
   const [adding, setAdding] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -431,6 +469,94 @@ export function LeadsView() {
   const highPriority = open.filter((l: any) => l.priority === 'High').length;
   const contactedCount = leads.filter((l: any) => l.status && l.status !== 'New' && l.status !== 'Pending').length;
 
+  const fetchServerLeads = useCallback(async () => {
+    if (fetchAbortRef.current) fetchAbortRef.current.abort();
+    const ctrl = new AbortController();
+    fetchAbortRef.current = ctrl;
+    setLeadsLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      qs.set('page', String(leadPage));
+      qs.set('pageSize', String(leadPageSize));
+      if (leadSearch.trim()) qs.set('search', leadSearch.trim());
+      if (leadFilters.operationalCompany) qs.set('company', leadFilters.operationalCompany);
+      if (leadFilters.campaignName) qs.set('campaign', leadFilters.campaignName);
+      if (leadFilters.city) qs.set('location', leadFilters.city);
+      if (leadFilters.category) qs.set('category', leadFilters.category);
+      if (leadFilters.status) qs.set('status', leadFilters.status);
+      if (leadFilters.source) qs.set('source', leadFilters.source);
+      if (leadFilters.priority) qs.set('priority', leadFilters.priority);
+      if (leadFilters.owner) qs.set('owner', leadFilters.owner);
+      if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
+      if (dateFrom) qs.set('dateFrom', dateFrom);
+      if (dateTo) qs.set('dateTo', dateTo);
+
+      const res = await fetch(`/api/crm/leads?${qs.toString()}`, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setServerItems(Array.isArray(data.items) ? data.items : []);
+      setServerTotal(Number(data.total ?? 0));
+      setServerTotalPages(Number(data.totalPages ?? 1));
+      if (data.summary) setServerSummary(data.summary);
+      if (data.facets) setServerFacets(data.facets);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        toast.error('Failed to load filtered leads');
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setLeadsLoading(false);
+    }
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, reloadTick]);
+
+  useEffect(() => {
+    fetchServerLeads();
+  }, [fetchServerLeads, allLeads.length]);
+
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    if (leadPage > 1) qs.set('page', String(leadPage));
+    if (leadPageSize !== 50) qs.set('pageSize', String(leadPageSize));
+    if (leadSearch.trim()) qs.set('search', leadSearch.trim());
+    if (leadFilters.operationalCompany) qs.set('company', leadFilters.operationalCompany);
+    if (leadFilters.campaignName) qs.set('campaign', leadFilters.campaignName);
+    if (leadFilters.city) qs.set('location', leadFilters.city);
+    if (leadFilters.category) qs.set('category', leadFilters.category);
+    if (leadFilters.status) qs.set('status', leadFilters.status);
+    if (leadFilters.source) qs.set('source', leadFilters.source);
+    if (leadFilters.priority) qs.set('priority', leadFilters.priority);
+    if (leadFilters.owner) qs.set('owner', leadFilters.owner);
+    if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
+    if (dateFrom) qs.set('dateFrom', dateFrom);
+    if (dateTo) qs.set('dateTo', dateTo);
+    const queryStr = qs.toString();
+    router.replace(queryStr ? `/app/leads?${queryStr}` : '/app/leads', { scroll: false });
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, router]);
+
+  const hasAnyLeadFilter = Boolean(
+    leadSearch.trim() || Object.values(leadFilters).some(Boolean) || dateFrom || dateTo
+  );
+
+  const clearAllLeadFilters = () => {
+    setLeadSearch('');
+    setLeadFilters({
+      operationalCompany: '',
+      campaignName: '',
+      city: '',
+      category: '',
+      status: '',
+      source: '',
+      priority: '',
+      owner: '',
+      assignedState: '',
+    });
+    setDateFrom('');
+    setDateTo('');
+    setLeadPage(1);
+  };
+
   const cols = [
     {
       key: 'name',
@@ -573,10 +699,10 @@ export function LeadsView() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4 stagger">
-        <Stat label="Open leads" value={open.length} />
-        <Stat label="Contacted leads" value={contactedCount} hint="progressed beyond New" />
-        <Stat label="Won this month" value={wonThisMonth} hint="deals won" />
-        <Stat label="High priority" value={highPriority} hint="need attention" />
+        <Stat label="Open leads" value={serverSummary ? serverSummary.open : open.length} hint={hasAnyLeadFilter ? `${serverTotal} matching` : undefined} />
+        <Stat label="Contacted leads" value={serverSummary ? serverSummary.contacted : contactedCount} hint="progressed beyond New" />
+        <Stat label="Won this month" value={serverSummary ? serverSummary.won : wonThisMonth} hint="deals won" />
+        <Stat label="High priority" value={serverSummary ? serverSummary.highPriority : highPriority} hint="need attention" />
       </div>
 
       {view === 'List' ? (
@@ -588,6 +714,58 @@ export function LeadsView() {
               collection="leads"
               entity="Lead"
               addLabel="Add lead"
+              rows={serverItems ?? []}
+              serverMode
+              loading={leadsLoading}
+              totalCount={serverTotal}
+              totalPages={serverTotalPages}
+              currentPage={leadPage}
+              pageSize={leadPageSize}
+              pageSizeOptions={[25, 50, 100, 200]}
+              onPageChange={(nextPage: number) => setLeadPage(nextPage)}
+              onPageSizeChange={(nextSize: number) => {
+                setLeadPageSize(nextSize);
+                setLeadPage(1);
+              }}
+              searchValue={leadSearch}
+              onSearchChange={(val: string) => {
+                setLeadSearch(val);
+                setLeadPage(1);
+              }}
+              filterValues={leadFilters}
+              onFilterChange={(key: string, val: string) => {
+                setLeadFilters((prev) => ({ ...prev, [key]: val }));
+                setLeadPage(1);
+              }}
+              hasActiveFilters={hasAnyLeadFilter}
+              onClearFilters={clearAllLeadFilters}
+              extraFilters={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    aria-label="Created from date"
+                    data-testid="leads-filter-dateFrom"
+                    className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                    value={dateFrom}
+                    onChange={(e) => {
+                      setDateFrom(e.target.value);
+                      setLeadPage(1);
+                    }}
+                  />
+                  <span className="text-[11px] text-[#778196]">to</span>
+                  <input
+                    type="date"
+                    aria-label="Created to date"
+                    data-testid="leads-filter-dateTo"
+                    className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                    value={dateTo}
+                    onChange={(e) => {
+                      setDateTo(e.target.value);
+                      setLeadPage(1);
+                    }}
+                  />
+                </div>
+              }
               columns={cols}
               fields={FIELDS.leads(state)}
               defaults={LDEF}
@@ -616,47 +794,57 @@ export function LeadsView() {
                 {
                   key: 'operationalCompany',
                   label: 'company',
-                  options: ['BrainNeti', 'StartAppGuru', 'Needs Review'],
-                  match: (l: any, val: string) =>
-                    val === 'Needs Review'
-                      ? !l.operationalCompany
-                      : String(l.operationalCompany || '').toLowerCase() === val.toLowerCase(),
+                  options: serverFacets?.companies || ['BrainNeti', 'StartAppGuru', 'Needs Review'],
                 },
                 {
                   key: 'campaignName',
                   label: 'campaigns',
-                  options: Array.from(
-                    new Set([
-                      ...(state.campaigns || []).map((c: any) => c.name).filter(Boolean),
-                      ...leads.map((l: any) => l.campaignName).filter(Boolean),
-                    ])
-                  ),
+                  options:
+                    serverFacets?.campaigns ||
+                    Array.from(
+                      new Set([
+                        ...(state.campaigns || []).map((c: any) => c.name).filter(Boolean),
+                        ...leads.map((l: any) => l.campaignName).filter(Boolean),
+                      ])
+                    ),
                 },
                 {
                   key: 'city',
                   label: 'locations',
-                  options: Array.from(new Set(leads.map((l: any) => l.city || l.state).filter(Boolean))),
-                  match: (l: any, val: string) => l.city === val || l.state === val,
+                  options:
+                    serverFacets?.locations ||
+                    Array.from(new Set(leads.map((l: any) => l.city || l.state).filter(Boolean))),
                 },
                 {
                   key: 'category',
                   label: 'categories',
-                  options: Array.from(new Set(leads.map((l: any) => getLeadCategory(l)).filter(Boolean))),
-                  match: (l: any, val: string) => getLeadCategory(l) === val,
+                  options:
+                    serverFacets?.categories ||
+                    Array.from(new Set(leads.map((l: any) => getLeadCategory(l)).filter(Boolean))),
                 },
                 { key: 'status', label: 'stages', options: STAGES },
                 { key: 'source', label: 'sources', options: SOURCES },
                 { key: 'priority', label: 'priorities', options: PRIORITIES },
                 {
+                  key: 'assignedState',
+                  label: 'assignment',
+                  options: [
+                    { value: 'assigned', label: 'Assigned Only' },
+                    { value: 'unassigned', label: 'Unassigned Only' },
+                  ],
+                },
+                {
                   key: 'owner',
                   label: 'owners',
-                  options: Array.from(
-                    new Set([
-                      'Unassigned',
-                      ...callerOptions,
-                      ...leads.map((l: any) => l.owner).filter(Boolean),
-                    ])
-                  ),
+                  options:
+                    serverFacets?.owners ||
+                    Array.from(
+                      new Set([
+                        'Unassigned',
+                        ...callerOptions,
+                        ...leads.map((l: any) => l.owner).filter(Boolean),
+                      ])
+                    ),
                 },
               ]}
               selectable={isAdminOrDev}
@@ -704,6 +892,7 @@ export function LeadsView() {
                             toast.success(`Mapped ${d.updatedCount} lead(s) to ${comp}`);
                             setSelectedLeadIds([]);
                             await store.refresh();
+                            setReloadTick((t) => t + 1);
                           } else {
                             toast.error(d.error || 'Company mapping failed');
                           }
@@ -989,11 +1178,11 @@ export function LeadsView() {
                 data-testid="bulk-leads-category-select"
               >
                 <option value="">Keep from file</option>
-                <option value="Brainneti">Brainneti</option>
+                <option value="BrainNeti">BrainNeti</option>
                 <option value="StartAppGuru">StartAppGuru</option>
                 {categoryOptions
                   .map(([cat]) => cat)
-                  .filter((cat) => !['Brainneti', 'StartAppGuru'].includes(cat))
+                  .filter((cat) => !['BrainNeti', 'Brainneti', 'StartAppGuru'].includes(cat))
                   .slice(0, 15)
                   .map((cat) => (
                     <option key={cat} value={cat}>
@@ -1273,6 +1462,10 @@ export function LeadsView() {
                             rows: mappedPayload,
                             defaultOwner: isCaller ? currentUser : bulkOwner,
                             defaultCategory: bulkCategory,
+                            defaultOperationalCompany:
+                              bulkCategory === 'BrainNeti' || bulkCategory === 'StartAppGuru'
+                                ? bulkCategory
+                                : '',
                             duplicateMode,
                           }),
                         });

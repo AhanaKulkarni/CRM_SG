@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Plus, Pencil, Trash2, Inbox, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, Inbox, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, X } from 'lucide-react';
 import { useStore } from '@/lib/store';
 
 export const cn = (...a: any[]) => a.filter(Boolean).join(' ');
@@ -494,6 +494,20 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', testid
   );
 }
 
+function getVisiblePageNumbers(current: number, total: number): Array<number | '...'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: Array<number | '...'> = [1];
+  const start = Math.max(2, current - 2);
+  const end = Math.min(total - 1, current + 2);
+  if (start > 2) pages.push('...');
+  for (let i = start; i <= end; i++) pages.push(i);
+  if (end < total - 1) pages.push('...');
+  pages.push(total);
+  return pages;
+}
+
 export function CrudTable({
   collection,
   rows: rowsProp,
@@ -507,7 +521,22 @@ export function CrudTable({
   addLabel = 'Add record',
   defaults = {},
   toolbar,
-  pageSize = 10,
+  extraFilters,
+  pageSize: pageSizeProp = 10,
+  pageSizeOptions,
+  onPageSizeChange,
+  serverMode = false,
+  totalCount,
+  totalPages: totalPagesProp,
+  currentPage: currentPageProp,
+  onPageChange,
+  loading = false,
+  searchValue,
+  onSearchChange,
+  filterValues,
+  onFilterChange,
+  onClearFilters,
+  hasActiveFilters: hasActiveFiltersProp,
   canAdd = true,
   entity = 'Record',
   testid = 'crud',
@@ -518,13 +547,19 @@ export function CrudTable({
 }: any) {
   const store = useStore();
   const rows = rowsProp || store.state[collection] || [];
-  const [q, setQ] = useState('');
-  const [f, setF] = useState<Record<string, string>>({});
+  const [localQ, setLocalQ] = useState('');
+  const [localF, setLocalF] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<any>(null);
   const [del, setDel] = useState<any>(null);
-  const [page, setPage] = useState(0);
+  const [localPage, setLocalPage] = useState(0);
+  const [localPageSize, setLocalPageSize] = useState(pageSizeProp);
+
+  const q = searchValue !== undefined ? searchValue : localQ;
+  const f = filterValues !== undefined ? filterValues : localF;
+  const effectivePageSize = onPageSizeChange ? pageSizeProp : localPageSize;
 
   const filtered = useMemo(() => {
+    if (serverMode) return rows;
     return rows.filter((r: any) => {
       const matchQ = !q || searchKeys.some((k: string) => String(r[k] ?? '').toLowerCase().includes(q.toLowerCase()));
       const matchF = filters.every((fl: any) => {
@@ -536,11 +571,57 @@ export function CrudTable({
       });
       return matchQ && matchF;
     });
-  }, [rows, q, f, searchKeys, filters]);
+  }, [serverMode, rows, q, f, searchKeys, filters]);
 
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const p = Math.min(page, pages - 1);
-  const view = filtered.slice(p * pageSize, p * pageSize + pageSize);
+  const pages = serverMode
+    ? Math.max(1, Number(totalPagesProp || 1))
+    : Math.max(1, Math.ceil(filtered.length / effectivePageSize));
+  const p = serverMode
+    ? Math.min(Math.max(0, Number(currentPageProp || 1) - 1), pages - 1)
+    : Math.min(localPage, pages - 1);
+  const view = serverMode
+    ? rows
+    : filtered.slice(p * effectivePageSize, p * effectivePageSize + effectivePageSize);
+  const totalRecords = serverMode ? Number(totalCount ?? rows.length) : filtered.length;
+
+  const goToPage = (zeroIdx: number) => {
+    const clamped = Math.max(0, Math.min(zeroIdx, pages - 1));
+    if (serverMode && onPageChange) {
+      onPageChange(clamped + 1);
+    } else {
+      setLocalPage(clamped);
+    }
+  };
+
+  const handleSearch = (v: string) => {
+    if (onSearchChange) onSearchChange(v);
+    else {
+      setLocalQ(v);
+      setLocalPage(0);
+    }
+  };
+
+  const handleFilter = (key: string, val: string) => {
+    if (onFilterChange) onFilterChange(key, val);
+    else {
+      setLocalF((x) => ({ ...x, [key]: val }));
+      setLocalPage(0);
+    }
+  };
+
+  const handleClearAll = () => {
+    if (onClearFilters) onClearFilters();
+    else {
+      setLocalQ('');
+      setLocalF({});
+      setLocalPage(0);
+    }
+  };
+
+  const anyFilterActive =
+    hasActiveFiltersProp !== undefined
+      ? hasActiveFiltersProp
+      : Boolean(q || Object.values(f).some(Boolean));
 
   const selectedSet = useMemo(() => new Set<string>(selectedIds || []), [selectedIds]);
   const allVisibleSelected = selectable && view.length > 0 && view.every((r: any) => selectedSet.has(r.id));
@@ -594,10 +675,7 @@ export function CrudTable({
         <div className="flex flex-wrap items-center gap-2 lg:ml-auto w-full lg:w-auto">
           <SearchInput
             value={q}
-            onChange={(v: string) => {
-              setQ(v);
-              setPage(0);
-            }}
+            onChange={handleSearch}
             testid={`${testid}-search`}
             className="w-full sm:w-56"
           />
@@ -607,17 +685,28 @@ export function CrudTable({
               data-testid={`${testid}-filter-${fl.key}`}
               className={cn(inputCls, 'w-full sm:w-auto')}
               value={f[fl.key] || ''}
-              onChange={(e) => {
-                setF((x) => ({ ...x, [fl.key]: e.target.value }));
-                setPage(0);
-              }}
+              onChange={(e) => handleFilter(fl.key, e.target.value)}
             >
               <option value="">All {fl.label}</option>
               {(fl.options || []).map((o: any) => (
-                <option key={o}>{o}</option>
+                <option key={typeof o === 'string' ? o : o.value} value={typeof o === 'string' ? o : o.value}>
+                  {typeof o === 'string' ? o : o.label}
+                </option>
               ))}
             </select>
           ))}
+          {extraFilters}
+          {anyFilterActive && (
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid={`${testid}-clear-filters`}
+              onClick={handleClearAll}
+            >
+              <X className="w-3.5 h-3.5" />
+              Clear filters
+            </Button>
+          )}
           {toolbar}
           {canAdd && fields && (
             <Button data-testid={`${testid}-add-btn`} onClick={() => setEdit({ ...defaults })}>
@@ -652,23 +741,22 @@ export function CrudTable({
         </div>
       )}
 
-      {view.length === 0 ? (
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-16 text-sm text-[#778196]" data-testid={`${testid}-loading`}>
+          <Loader2 className="w-6 h-6 animate-spin text-brand mb-2" />
+          <span>Loading {entity.toLowerCase()} records…</span>
+        </div>
+      ) : view.length === 0 ? (
         <Empty
-          title={`No ${entity.toLowerCase()} records yet`}
+          title={anyFilterActive ? `No matching ${entity.toLowerCase()}s` : `No ${entity.toLowerCase()} records yet`}
           text={
-            q || Object.values(f).some(Boolean)
-              ? 'Try clearing search or filters.'
+            anyFilterActive
+              ? 'No records match the current search or filters. Try adjusting or clearing filters.'
               : `Click "${addLabel}" to add the first ${entity.toLowerCase()}.`
           }
           action={
-            q || Object.values(f).some(Boolean) ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setQ('');
-                  setF({});
-                }}
-              >
+            anyFilterActive ? (
+              <Button variant="secondary" onClick={handleClearAll}>
                 Clear filters
               </Button>
             ) : canAdd && fields ? (
@@ -812,29 +900,110 @@ export function CrudTable({
         </>
       )}
 
-      {pages > 1 && (
-        <div className="flex items-center justify-between px-4 py-3 border-t border-[#E1E5ED] bg-[#F5F6FA]/50 text-xs text-[#778196]">
-          <span>
-            Showing {p * pageSize + 1}–{Math.min(filtered.length, (p + 1) * pageSize)} of {filtered.length}
-          </span>
-          <div className="flex gap-1.5">
-            <button
-              data-testid={`${testid}-prev`}
-              disabled={p === 0}
-              onClick={() => setPage(p - 1)}
-              className="p-1.5 rounded-lg neu-btn disabled:opacity-40"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              data-testid={`${testid}-next`}
-              disabled={p >= pages - 1}
-              onClick={() => setPage(p + 1)}
-              className="p-1.5 rounded-lg neu-btn disabled:opacity-40"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
+      {(pages > 1 || pageSizeOptions || totalRecords > 0) && (
+        <div
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 border-t border-[#E1E5ED] bg-[#F5F6FA]/50 text-xs text-[#778196]"
+          data-testid={`${testid}-pagination`}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-testid={`${testid}-pagination-summary`}>
+              {totalRecords === 0
+                ? 'Showing 0 of 0'
+                : `Showing ${p * effectivePageSize + 1}–${Math.min(totalRecords, (p + 1) * effectivePageSize)} of ${totalRecords.toLocaleString('en-IN')} · Page ${p + 1} of ${pages}`}
+            </span>
+            {Array.isArray(pageSizeOptions) && pageSizeOptions.length > 0 && (
+              <label className="inline-flex items-center gap-1.5">
+                <span>Rows:</span>
+                <select
+                  data-testid={`${testid}-page-size`}
+                  aria-label="Rows per page"
+                  className="h-7 rounded-lg neu-inset px-2 text-xs text-[#1C2433] outline-none"
+                  value={effectivePageSize}
+                  onChange={(e) => {
+                    const nextSize = Number(e.target.value) || 50;
+                    if (onPageSizeChange) {
+                      onPageSizeChange(nextSize);
+                    } else {
+                      setLocalPageSize(nextSize);
+                      setLocalPage(0);
+                    }
+                  }}
+                >
+                  {pageSizeOptions.map((sz: number) => (
+                    <option key={sz} value={sz}>
+                      {sz}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
+          {pages > 1 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                title="First page"
+                data-testid={`${testid}-first`}
+                disabled={p === 0}
+                onClick={() => goToPage(0)}
+                className="p-1.5 rounded-lg neu-btn disabled:opacity-40"
+              >
+                <ChevronsLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Previous page"
+                data-testid={`${testid}-prev`}
+                disabled={p === 0}
+                onClick={() => goToPage(p - 1)}
+                className="p-1.5 rounded-lg neu-btn disabled:opacity-40"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              {getVisiblePageNumbers(p + 1, pages).map((item, idx) =>
+                item === '...' ? (
+                  <span key={`ellipsis-${idx}`} className="px-1.5 text-[#778196]">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    data-testid={`${testid}-page-${item}`}
+                    onClick={() => goToPage(item - 1)}
+                    className={cn(
+                      'min-w-[28px] h-7 px-2 rounded-lg text-xs font-semibold transition-colors',
+                      item === p + 1
+                        ? 'bg-brand text-white shadow-sm'
+                        : 'neu-btn text-[#1C2433] hover:text-brand'
+                    )}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
+              <button
+                type="button"
+                title="Next page"
+                data-testid={`${testid}-next`}
+                disabled={p >= pages - 1}
+                onClick={() => goToPage(p + 1)}
+                className="p-1.5 rounded-lg neu-btn disabled:opacity-40"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Last page"
+                data-testid={`${testid}-last`}
+                disabled={p >= pages - 1}
+                onClick={() => goToPage(pages - 1)}
+                className="p-1.5 rounded-lg neu-btn disabled:opacity-40"
+              >
+                <ChevronsRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
