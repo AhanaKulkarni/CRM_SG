@@ -67,7 +67,7 @@ export async function POST(request: Request) {
         city: String(rawLead.city || '').trim(),
         source: String(rawLead.source || 'Website').trim() || 'Website',
         priority: String(rawLead.priority || 'Medium').trim() || 'Medium',
-        value: Number(rawLead.value) || 50000,
+        value: Number(rawLead.value) || 0,
         owner,
         status: owner ? 'Assigned' : String(rawLead.status || 'New'),
         notes: String(rawLead.notes || '').trim(),

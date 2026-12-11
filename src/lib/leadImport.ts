@@ -167,7 +167,7 @@ function parseValueEstimate(seeking: string, rawValue: string): number {
   if (s.includes('1cr') || s.includes('5cr')) return 10000000;
   if (s.includes('50l')) return 5000000;
   if (s.includes('10l')) return 1000000;
-  return 50000;
+  return 0;
 }
 
 /**

@@ -78,7 +78,7 @@ const STAGE_COLOR: Record<string, string> = {
 };
 
 const todayIso = new Date().toISOString().slice(0, 10);
-const LDEF = { status: 'New', priority: 'Medium', source: 'Website', value: 50000, created: todayIso };
+const LDEF = { status: 'New', priority: 'Medium', source: 'Website', value: 0, created: todayIso };
 
 export function checkDuplicateLead(newLead: any, allLeads: any[], currentId?: string) {
   const normPhone = (p: string) => (p || '').replace(/\D/g, '').slice(-10);
@@ -608,7 +608,7 @@ export function LeadsView() {
         return <span className="tabular-nums text-xs font-semibold text-[#1C2433]">{count}</span>;
       },
     },
-    { key: 'value', label: 'Value', render: (l: any) => <span className="tabular-nums font-medium">{inr(l.value)}</span> },
+    { key: 'value', label: 'Value', render: (l: any) => <span className="tabular-nums font-medium">{Number(l.value) > 0 ? inr(l.value) : '—'}</span> },
     { key: 'created', label: 'Created', render: (l: any) => fmtDate(l.created) },
   ];
 
@@ -918,28 +918,36 @@ export function LeadsView() {
           {/* Mobile-Optimized Cards View */}
           <div className="sm:hidden space-y-3">
             <div className="flex justify-between items-center mb-2">
-              <span className="text-sm font-semibold text-slate-700">All Leads ({leads.length})</span>
+              <span className="text-sm font-semibold text-slate-700">
+                {hasAnyLeadFilter ? `Filtered Leads (${serverTotal})` : `All Leads (${serverTotal || leads.length})`}
+              </span>
               <Button size="sm" onClick={() => setAdding(true)}>
                 <Plus className="w-3.5 h-3.5" />
                 Add Lead
               </Button>
             </div>
-            {leads.length === 0 ? (
+            {(serverItems ?? []).length === 0 ? (
               <Card>
                 <Empty
-                  title="No leads yet"
-                  text="Add your first lead to start building your pipeline."
+                  title={hasAnyLeadFilter ? 'No matching leads' : 'No leads yet'}
+                  text={hasAnyLeadFilter ? 'Try clearing search or filters.' : 'Add your first lead to start building your pipeline.'}
                   action={
-                    <Button onClick={() => setAdding(true)}>
-                      <Plus className="w-4 h-4" />
-                      Add lead
-                    </Button>
+                    hasAnyLeadFilter ? (
+                      <Button variant="secondary" onClick={clearAllLeadFilters}>
+                        Clear filters
+                      </Button>
+                    ) : (
+                      <Button onClick={() => setAdding(true)}>
+                        <Plus className="w-4 h-4" />
+                        Add lead
+                      </Button>
+                    )
                   }
                 />
               </Card>
             ) : (
               <>
-                {leads.slice(0, mobileLeadLimit).map((l: any) => (
+                {(serverItems ?? []).slice(0, mobileLeadLimit).map((l: any) => (
                 <Card
                   key={l.id}
                   className="p-4 hover-lift cursor-pointer"
@@ -1503,6 +1511,7 @@ export function LeadsView() {
                   setImportProgress(100);
                   setImportBatchStatus('Finalizing…');
                   await store.refresh();
+                  setReloadTick((t) => t + 1);
 
                   setImportReport({
                     total: rowsToImport.length,
