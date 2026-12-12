@@ -56,6 +56,28 @@ model Session {
   @@map("sessions")
 }
 
+model EmployeeSession {
+  id            String    @id
+  userId        String    @map("user_id")
+  employeeName  String    @map("employee_name")
+  email         String
+  role          String
+  loginAt       DateTime  @map("login_at")
+  logoutAt      DateTime? @map("logout_at")
+  lastActiveAt  DateTime  @map("last_active_at")
+  status        String    @default("Online")
+  logoutType    String    @default("") @map("logout_type")
+  forcedBy      String?   @default("") @map("forced_by")
+  istDate       String    @map("ist_date")
+  durationSec   Int       @default(0) @map("duration_sec")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([userId, istDate])
+  @@index([status, lastActiveAt])
+  @@map("employee_sessions")
+}
+
 model OrganisationSettings {
   id             String   @id
   orgId          String?  @map("org_id")

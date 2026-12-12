@@ -9,6 +9,7 @@ import {
   resolveUserOperationalCompany,
 } from '@/lib/rbac';
 import { deduplicateCalls } from '@/lib/callAnalytics';
+import { touchEmployeeSession } from '@/lib/employeeSessions';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -19,6 +20,14 @@ export async function GET() {
     if (!user) {
       return NextResponse.json(
         { error: 'Unauthorized' },
+        { status: 401, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
+      );
+    }
+
+    const hb = await touchEmployeeSession((user as any).sid);
+    if (hb.forced) {
+      return NextResponse.json(
+        { error: 'Session ended by Administrator' },
         { status: 401, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
       );
     }

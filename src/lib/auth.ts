@@ -2,6 +2,11 @@ import { cookies } from 'next/headers';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { dbRepo } from '@/db/repo';
+import {
+  closeEmployeeSession,
+  createEmployeeSession,
+  isSessionRevoked,
+} from '@/lib/employeeSessions';
 
 export const SESSION_COOKIE_NAME = 'aetherx_session';
 export const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days
@@ -115,9 +120,11 @@ export async function loginUser(email: string, passwordPlain: string) {
   }
 
   const expiresAt = Date.now() + SESSION_MAX_AGE * 1000;
+  const sid = crypto.randomUUID();
 
   // Stateless signed session payload — works across all Vercel serverless lambdas
   const sessionPayload = {
+    sid,
     id: user.id,
     name: user.name,
     email: user.email,
@@ -137,6 +144,14 @@ export async function loginUser(email: string, passwordPlain: string) {
     token: signedToken,
     userId: user.id,
     expiresAt: new Date(expiresAt).toISOString(),
+  });
+
+  await createEmployeeSession({
+    id: sid,
+    userId: user.id,
+    employeeName: user.name,
+    email: user.email,
+    role: sessionPayload.role,
   });
 
   // Set HTTP-only cookie
@@ -243,6 +258,13 @@ export async function getSessionUser() {
     const payload = verifySessionToken(token);
     if (!payload) return null;
 
+    if (payload.sid && (await isSessionRevoked(payload.sid))) {
+      try {
+        cookieStore.delete(SESSION_COOKIE_NAME);
+      } catch {}
+      return null;
+    }
+
     // Sliding session renewal when more than half of SESSION_MAX_AGE has elapsed
     if (payload.exp && payload.exp - Date.now() < (SESSION_MAX_AGE * 1000) / 2) {
       try {
@@ -261,6 +283,7 @@ export async function getSessionUser() {
     }
 
     return {
+      sid: payload.sid || '',
       id: payload.id,
       name: payload.name,
       email: payload.email,
@@ -279,6 +302,13 @@ export async function getSessionUser() {
 export async function logoutUser() {
   try {
     const cookieStore = cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    if (token) {
+      const payload = verifySessionToken(token);
+      if (payload?.sid) {
+        await closeEmployeeSession(payload.sid, 'explicit');
+      }
+    }
     cookieStore.set(SESSION_COOKIE_NAME, '', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',

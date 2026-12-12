@@ -153,7 +153,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         fetchCrmData();
       }
     }, 60000);
-    return () => clearInterval(timer);
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && !isLoginRoute()) {
+        fetch('/api/sessions/heartbeat', { method: 'POST' })
+          .then((r) => {
+            if (r.status === 401 && typeof window !== 'undefined') window.location.href = '/login';
+          })
+          .catch(() => {});
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVis);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVis);
+      }
+    };
   }, []);
 
   // Update brand CSS variables whenever brand colors change

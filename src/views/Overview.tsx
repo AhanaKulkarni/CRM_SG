@@ -52,6 +52,7 @@ import {
   toIstDateKey,
 } from '@/lib/callAnalytics';
 import { AdminCallerDashboardModal } from '@/components/AdminCallerDashboardModal';
+import { CallerAttendanceSection } from '@/components/CallerAttendanceSection';
 import { CompanyLeadsModal } from '@/components/CompanyLeadsModal';
 import { getLeadCategory } from '@/lib/leadImport';
 import { isLeadOwnedByUser } from '@/lib/rbac';
@@ -628,6 +629,10 @@ export default function OverviewView() {
             })}
         </div>
       </Card>
+
+      <CallerAttendanceSection
+        isPrivileged={state.session?.role === 'Admin' || state.session?.role === 'Developer'}
+      />
 
       {/* Category-Wise Lead Counts & Caller-Wise Lead Allocations (Admin/Developer) */}
       <div className="grid lg:grid-cols-2 gap-4">
