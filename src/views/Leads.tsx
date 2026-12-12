@@ -2096,6 +2096,12 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
   const [editingNoteBody, setEditingNoteBody] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [showAllActivity, setShowAllActivity] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'calls' | 'notes' | 'followups' | 'status'>('all');
+  const [fuOpen, setFuOpen] = useState(false);
+  const [fuTitle, setFuTitle] = useState('');
+  const [fuDate, setFuDate] = useState(todayIso);
+  const [fuTime, setFuTime] = useState('11:00');
+  const [savingFu, setSavingFu] = useState(false);
 
   if (!lead) {
     return (
@@ -2162,16 +2168,53 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
     );
   };
 
+  const leadFollowUps = (state.reminders || [])
+    .filter((r: any) => {
+      if (r.leadId && r.leadId === lead.id) return true;
+      if (r.related && (r.related === lead.name || (lead.company && lead.company !== 'Direct Lead' && r.related === lead.company))) {
+        return true;
+      }
+      const titleLower = String(r.title || '').toLowerCase();
+      if (lead.name && titleLower.includes(String(lead.name).toLowerCase())) return true;
+      if (leadPhone10 && String(r.title || '').includes(leadPhone10)) return true;
+      return false;
+    })
+    .map((r: any) => {
+      const dueStr = `${r.due || ''}T${r.time || '23:59'}:00+05:30`;
+      const dueMs = Date.parse(dueStr);
+      const isOverdue = !r.done && Number.isFinite(dueMs) && dueMs < Date.now();
+      return {
+        ...r,
+        fuState: r.done ? 'Completed' : isOverdue ? 'Overdue' : 'Upcoming',
+      };
+    })
+    .sort((a: any, b: any) => String(b.due || '').localeCompare(String(a.due || '')));
+
+  const upcomingFollowUps = leadFollowUps.filter((r: any) => r.fuState === 'Upcoming');
+  const overdueFollowUps = leadFollowUps.filter((r: any) => r.fuState === 'Overdue');
+  const completedFollowUps = leadFollowUps.filter((r: any) => r.fuState === 'Completed');
+
+  const leadActivityLogs = (state.activity || []).filter((a: any) => {
+    const target = String(a.target || '').trim().toLowerCase();
+    return (
+      target === String(lead.name || '').trim().toLowerCase() ||
+      (lead.id && target === String(lead.id).toLowerCase())
+    );
+  });
+
   const timeline = [
     ...calls.map((c: any) => ({
       id: `call-${c.id}`,
+      category: 'calls' as const,
+      callObj: c,
       t: c.startTime || c.timestamp || c.createdAt || c.date || lead.created,
-      text: `${c.direction} call by ${c.agent} — ${c.disposition}${c.technicalResult ? ` (${c.technicalResult})` : ''}${c.notes ? ` · "${c.notes}"` : ''}`,
+      text: `${c.direction || 'Outbound'} call — ${c.disposition || 'Pending Classification'}${c.technicalResult ? ` (${c.technicalResult})` : ''}${c.notes ? ` · "${c.notes}"` : ''}`,
       k: 'Call',
-      author: c.agent,
+      author: c.agent || 'Caller',
     })),
     ...notes.map((n: any) => ({
       id: `note-${n.id}`,
+      category: 'notes' as const,
       noteObj: n,
       t: n.createdAt || n.date || n.updatedAt || lead.created,
       text: n.body || n.title || '',
@@ -2181,15 +2224,35 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
       editedBy: n.editedBy || '',
       editedAt: n.editedAt || '',
     })),
+    ...leadFollowUps.map((r: any) => ({
+      id: `fu-${r.id}`,
+      category: 'followups' as const,
+      t: r.createdAt || (r.due ? `${r.due}T${r.time || '11:00'}:00+05:30` : lead.created),
+      text: `${r.done ? 'Completed follow-up' : r.fuState === 'Overdue' ? 'Overdue follow-up' : 'Scheduled follow-up'}: ${r.title} (${fmtDate(r.due)}${r.time ? ` at ${r.time}` : ''})`,
+      k: 'Follow-up',
+      author: r.owner || 'Assigned Caller',
+    })),
     ...(lead.assignmentHistory || []).map((h: any, idx: number) => ({
       id: `assign-${idx}`,
+      category: 'status' as const,
       t: h.at || lead.created,
       text: `Reassigned from ${h.from} to ${h.to} by ${h.by || 'Admin'}`,
       k: 'Assignment',
       author: h.by || 'Admin',
     })),
+    ...leadActivityLogs
+      .filter((a: any) => /stage|status|updated/i.test(String(a.what || '')))
+      .map((a: any, idx: number) => ({
+        id: `status-${a.id || idx}`,
+        category: 'status' as const,
+        t: a.time || a.createdAt || lead.created,
+        text: `${a.who} ${a.what} (${a.target})`,
+        k: 'Status',
+        author: a.who,
+      })),
     {
       id: 'created',
+      category: 'status' as const,
       t: lead.createdAt || lead.created || todayIso,
       text: `Lead captured from ${lead.source} and assigned to ${lead.owner || 'Unassigned'}`,
       k: 'Created',
@@ -2201,7 +2264,10 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
     if (Number.isFinite(ta) && Number.isFinite(tb)) return tb - ta;
     return String(b.t).localeCompare(String(a.t));
   });
-  const visibleTimeline = showAllActivity ? timeline : timeline.slice(0, 10);
+
+  const filteredTimeline =
+    timelineFilter === 'all' ? timeline : timeline.filter((item) => item.category === timelineFilter);
+  const visibleTimeline = showAllActivity ? filteredTimeline : filteredTimeline.slice(0, 12);
 
   const stageIdx = STAGES.indexOf(lead.status);
   const isDNC = lead.status === 'Do Not Call' || lead.dnc;
@@ -2242,8 +2308,14 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
               <span className="text-xs bg-red-100 text-red-700 font-semibold px-2 py-0.5 rounded">Do Not Call</span>
             )}
           </div>
-          <p className="text-[#778196] text-sm">
-            {lead.company} · {inr(lead.value)} potential
+          <p className="text-[#778196] text-sm flex flex-wrap items-center gap-2 mt-0.5">
+            <span>{lead.company || 'Direct Lead'}</span>
+            {lead.operationalCompany && (
+              <Badge tone={lead.operationalCompany === 'BrainNeti' ? 'info' : 'brand'}>
+                {lead.operationalCompany}
+              </Badge>
+            )}
+            {Number(lead.value) > 0 && <span>· {inr(lead.value)}</span>}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -2295,11 +2367,12 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
               <button
                 key={s}
                 data-testid={`lead-stage-${s.toLowerCase().replace(/\s/g, '-')}`}
-                onClick={() => {
-                  store.update('leads', lead.id, {
+                onClick={async () => {
+                  await store.update('leads', lead.id, {
                     status: s,
                     dnc: s === 'Do Not Call' ? true : lead.dnc,
                   });
+                  await store.log(state.session?.name || 'User', `changed status to ${s}`, lead.name, 'lead');
                   toast.success(`Stage set to ${s}`);
                 }}
                 className={cn(
@@ -2318,173 +2391,271 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
         </div>
       </Card>
 
-      {/* Details & Activity */}
-      <div className="grid lg:grid-cols-3 gap-4">
-        <Card className="p-5 space-y-4 h-fit">
-          <h3 className="font-semibold text-[#1C2433]">Lead details</h3>
-          {[
-            [Mail, lead.email || '—'],
-            [Phone, lead.phone || '—'],
-            [MapPin, lead.city || '—'],
-          ].map(([Icon, v]: any, i: number) => (
-            <div key={i} className="flex items-center gap-3 text-sm text-slate-600">
-              <Icon className="w-4 h-4 text-slate-400 shrink-0" />
-              <span className="truncate">{v}</span>
+      {/* 3-Section Spacious Lead Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Rail: Section A (Lead Overview) + Section C (Follow-ups) */}
+        <div className="lg:col-span-4 space-y-6">
+          {/* A. LEAD OVERVIEW */}
+          <Card variant="clean" className="p-5 sm:p-6 space-y-5" data-testid="lead-overview-section">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#1C2433]">Lead Overview</h2>
+              <Badge>{lead.status || 'New'}</Badge>
             </div>
-          ))}
 
-          <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#E1E5ED] text-sm">
-            <div>
-              <p className="text-xs text-[#778196]">Source</p>
-              <p className="font-medium text-[#1C2433]">{lead.source}</p>
+            <div className="space-y-3 text-sm">
+              <div className="flex items-start gap-3 text-[#1C2433]">
+                <Phone className="w-4 h-4 text-[#778196] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[11px] uppercase tracking-wider text-[#778196]">Phone</p>
+                  <p className="font-medium tabular-nums">{lead.phone || '—'}</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 text-[#1C2433]">
+                <Mail className="w-4 h-4 text-[#778196] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[11px] uppercase tracking-wider text-[#778196]">Email</p>
+                  <p className="font-medium break-all">{lead.email || '—'}</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 text-[#1C2433]">
+                <MapPin className="w-4 h-4 text-[#778196] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-[11px] uppercase tracking-wider text-[#778196]">Location</p>
+                  <p className="font-medium">
+                    {[lead.locality, lead.city, lead.state, lead.country, lead.pincode]
+                      .filter((v) => v && String(v).trim())
+                      .join(', ') || '—'}
+                  </p>
+                </div>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-[#778196]">Priority</p>
-              <Badge>{lead.priority}</Badge>
-            </div>
-            <div>
-              <p className="text-xs text-[#778196]">Created</p>
-              <p className="font-medium text-[#1C2433]">{fmtDate(lead.created)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-[#778196]">Stage</p>
-              <Badge>{lead.status}</Badge>
-            </div>
-          </div>
 
-          <label className="block pt-3 border-t border-[#E1E5ED]">
-            <span className="text-xs font-medium text-[#778196]">
-              Assigned employee {isCaller && '(Admin only)'}
-            </span>
-            <select
-              data-testid="lead-assign-select"
-              disabled={isCaller}
-              className={cn(inputCls, 'mt-1', isCaller && 'bg-slate-100 cursor-not-allowed opacity-80')}
-              value={lead.owner || ''}
-              onChange={(e) => {
-                const oldOwner = lead.owner || 'Unassigned';
-                const newOwner = e.target.value;
-                const history = [
-                  ...(lead.assignmentHistory || []),
-                  {
-                    from: oldOwner,
-                    to: newOwner,
-                    at: new Date().toISOString(),
-                    by: state.session?.name || 'Admin',
-                  },
-                ];
-                store.update('leads', lead.id, { owner: newOwner, assignmentHistory: history });
-                store.notify('Lead reassigned', `${lead.name} assigned to ${newOwner}`, 'lead');
-                toast.success(`Assigned to ${newOwner}`);
-              }}
-            >
-              <option value="">Unassigned</option>
-              {(state.employees || []).map((e: any) => (
-                <option key={e.id}>{e.name}</option>
-              ))}
-            </select>
-          </label>
-        </Card>
+            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#E1E5ED] text-sm">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Company</p>
+                <p className="font-medium text-[#1C2433] mt-0.5">
+                  {lead.operationalCompany || lead.company || 'Direct Lead'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Campaign</p>
+                <p className="font-medium text-[#1C2433] mt-0.5">{lead.campaignName || '—'}</p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Source</p>
+                <p className="font-medium text-[#1C2433] mt-0.5">{lead.source || '—'}</p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Priority</p>
+                <div className="mt-0.5">
+                  <Badge>{lead.priority || 'Medium'}</Badge>
+                </div>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Created</p>
+                <p className="font-medium text-[#1C2433] mt-0.5">{fmtDate(lead.created)}</p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#778196]">Last Called</p>
+                <p className="font-medium text-[#1C2433] mt-0.5">
+                  {lead.lastCalled ? fmtDate(lead.lastCalled) : 'Never'}
+                </p>
+              </div>
+            </div>
 
-        <Card className="lg:col-span-2">
-          <CardHead
-            title="Call history & recordings"
-            sub={`Total attempts: ${callStats.total} · Completed: ${callStats.completed} · Missed: ${callStats.missed} · Busy: ${callStats.busy} · Failed: ${callStats.failed}`}
-          />
-          <div className="px-5 pb-5 space-y-3" data-testid="lead-call-history">
-            {calls.length === 0 ? (
-              <p className="text-xs text-[#778196]">No call attempts recorded for this lead yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {calls.map((c: any, idx: number) => {
-                  const talkSec = getConnectedTalkSeconds(c);
-                  return (
-                    <div key={c.id || c.providerCallId || idx} className="p-3 rounded-xl neu-surface flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-bold text-brand">Call {idx + 1}</span>
-                          <span className="font-semibold text-[#1C2433]">{c.agent || 'Caller'}</span>
-                          <Badge>{c.technicalResult || 'Initiated'}</Badge>
-                          {c.disposition && <Badge tone="neutral">{c.disposition}</Badge>}
-                        </div>
-                        <p className="text-[#778196]">
-                          Start: {formatIstDateTime(c.startTime || c.timestamp || c.date)}
-                          {c.answeredTime ? ` · Answered: ${formatIstDateTime(c.answeredTime)}` : ''}
-                          {c.endTime ? ` · End: ${formatIstDateTime(c.endTime)}` : ''}
-                        </p>
-                        <p className="text-[#778196]">
-                          {c.callerId ? `Plivo: ${c.callerId} · ` : ''}
-                          Talk-time: <span className="font-semibold text-[#1C2433]">{formatTalkDuration(talkSec)}</span>
-                          {c.providerCallId ? ` · UUID: ${String(c.providerCallId).slice(0, 12)}…` : ''}
-                        </p>
-                      </div>
-                      {c.recordingUrl ? (
-                        <div className="flex items-center gap-1.5">
-                          <audio src={c.recordingUrl} controls className="h-7 w-40" />
-                          <a
-                            href={`${c.recordingUrl}?download=1`}
-                            title="Download private recording"
-                            className="text-[#778196] hover:text-brand p-1 rounded"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </a>
-                        </div>
-                      ) : (c.recordingStatus === 'pending' || c.recordingStatus === 'Processing') &&
-                        c.technicalResult === 'Answered/Connected' ? (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await fetch('/api/plivo/recordings/sync', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ callId: c.id }),
-                            });
-                            const d = await res.json().catch(() => ({}));
-                            toast[d.status === 'Available' ? 'success' : 'info'](
-                              d.status === 'Available' ? 'Recording recovered!' : `Recording status: ${d.status || 'Processing'}`
-                            );
-                            await store.refresh();
-                          }}
-                          className="text-[11px] text-brand hover:underline font-medium"
-                        >
-                          Processing · Retry
-                        </button>
-                      ) : c.recordingStatus === 'Failed' ? (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await fetch('/api/plivo/recordings/sync', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ callId: c.id }),
-                            });
-                            const d = await res.json().catch(() => ({}));
-                            toast[d.status === 'Available' ? 'success' : 'info'](
-                              d.status === 'Available' ? 'Recording recovered!' : `Recording status: ${d.status || 'Failed'}`
-                            );
-                            await store.refresh();
-                          }}
-                          className="text-[11px] text-[#E15B63] hover:underline font-medium"
-                        >
-                          Failed · Retry
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-[#778196]">Not Available</span>
-                      )}
-                    </div>
-                  );
-                })}
+            <label className="block pt-4 border-t border-[#E1E5ED]">
+              <span className="text-xs font-medium text-[#778196]">
+                Assigned caller {isCaller && '(Admin only)'}
+              </span>
+              <select
+                data-testid="lead-assign-select"
+                disabled={isCaller}
+                className={cn(inputCls, 'mt-1.5', isCaller && 'bg-slate-100 cursor-not-allowed opacity-80')}
+                value={lead.owner || ''}
+                onChange={(e) => {
+                  const oldOwner = lead.owner || 'Unassigned';
+                  const newOwner = e.target.value;
+                  const history = [
+                    ...(lead.assignmentHistory || []),
+                    {
+                      from: oldOwner,
+                      to: newOwner,
+                      at: new Date().toISOString(),
+                      by: state.session?.name || 'Admin',
+                    },
+                  ];
+                  store.update('leads', lead.id, { owner: newOwner, assignmentHistory: history });
+                  store.notify('Lead reassigned', `${lead.name} assigned to ${newOwner}`, 'lead');
+                  toast.success(`Assigned to ${newOwner || 'Unassigned'}`);
+                }}
+              >
+                <option value="">Unassigned</option>
+                {(state.employees || []).map((e: any) => (
+                  <option key={e.id}>{e.name}</option>
+                ))}
+              </select>
+            </label>
+
+            {lead.notes && (
+              <div className="pt-4 border-t border-[#E1E5ED]">
+                <p className="text-[11px] uppercase tracking-wider text-[#778196] mb-1">Lead Summary</p>
+                <p className="text-xs text-[#1C2433] leading-relaxed whitespace-pre-wrap break-words bg-[#F5F6FA] p-3 rounded-xl">
+                  {lead.notes}
+                </p>
               </div>
             )}
-          </div>
+          </Card>
 
-          <CardHead
-            title="Notes & Activity History"
-            sub={`${notes.length} note${notes.length === 1 ? '' : 's'} · ${timeline.length} total activities (newest first)`}
-          />
-          <div className="px-5 pb-5">
+          {/* C. FOLLOW-UPS */}
+          <Card variant="clean" className="p-5 sm:p-6 space-y-4" data-testid="lead-followups-section">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[#1C2433]">Follow-ups</h2>
+                <p className="text-xs text-[#778196] mt-0.5">
+                  {upcomingFollowUps.length} upcoming · {overdueFollowUps.length} overdue · {completedFollowUps.length} completed
+                </p>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => setFuOpen((v) => !v)}>
+                <Plus className="w-3.5 h-3.5" />
+                Schedule
+              </Button>
+            </div>
+
+            {fuOpen && (
+              <form
+                className="p-3.5 rounded-xl neu-surface space-y-3"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (savingFu) return;
+                  setSavingFu(true);
+                  try {
+                    await store.add('reminders', {
+                      title: fuTitle.trim() || `Follow-up with ${lead.name}`,
+                      type: 'Follow-up',
+                      due: fuDate || todayIso,
+                      time: fuTime || '11:00',
+                      owner: lead.owner || state.session?.name || 'Caller',
+                      done: false,
+                      auto: false,
+                      leadId: lead.id,
+                      related: lead.name,
+                      operationalCompany: lead.operationalCompany || '',
+                    });
+                    await store.update('leads', lead.id, { nextFollowUp: fuDate || todayIso });
+                    setFuTitle('');
+                    setFuOpen(false);
+                    toast.success('Follow-up scheduled');
+                  } catch {
+                    toast.error('Failed to schedule follow-up');
+                  } finally {
+                    setSavingFu(false);
+                  }
+                }}
+              >
+                <input
+                  value={fuTitle}
+                  onChange={(e) => setFuTitle(e.target.value)}
+                  placeholder={`Follow-up with ${lead.name}`}
+                  className={inputCls}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    value={fuDate}
+                    onChange={(e) => setFuDate(e.target.value)}
+                    className={inputCls}
+                    required
+                  />
+                  <input
+                    type="time"
+                    value={fuTime}
+                    onChange={(e) => setFuTime(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setFuOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" loading={savingFu} disabled={savingFu}>
+                    Save Follow-up
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {leadFollowUps.length === 0 ? (
+              <p className="text-xs text-[#778196] py-2">
+                No follow-ups scheduled for this lead yet.
+                {lead.nextFollowUp ? ` Next follow-up date: ${fmtDate(lead.nextFollowUp)}.` : ''}
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {leadFollowUps.map((r: any) => (
+                  <div
+                    key={r.id}
+                    className={cn(
+                      'p-3.5 rounded-xl border text-xs space-y-2 transition-colors',
+                      r.fuState === 'Overdue'
+                        ? 'bg-[#E15B63]/5 border-[#E15B63]/30'
+                        : r.fuState === 'Completed'
+                        ? 'bg-[#F5F6FA] border-[#E1E5ED] opacity-80'
+                        : 'bg-white border-[#E1E5ED]'
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className={cn('font-semibold text-[#1C2433]', r.done && 'line-through text-[#778196]')}>
+                        {r.title}
+                      </p>
+                      <Badge
+                        tone={
+                          r.fuState === 'Overdue'
+                            ? 'danger'
+                            : r.fuState === 'Completed'
+                            ? 'success'
+                            : 'warning'
+                        }
+                      >
+                        {r.fuState}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#778196]">
+                      <span>
+                        {fmtDate(r.due)} {r.time ? `· ${r.time} IST` : ''} · {r.owner || 'Unassigned'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await store.update('reminders', r.id, { done: !r.done });
+                          toast.success(r.done ? 'Follow-up reopened' : 'Follow-up marked complete');
+                        }}
+                        className="font-semibold text-brand hover:underline"
+                      >
+                        {r.done ? 'Reopen' : 'Mark Done'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+
+        {/* Right Workspace: Section B (Notes & Activity Timeline) */}
+        <div className="lg:col-span-8 space-y-6">
+          <Card variant="clean" className="p-5 sm:p-6 space-y-5" data-testid="lead-activity-section">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-[#1C2433]">Activity Timeline & Notes</h2>
+                <p className="text-xs text-[#778196] mt-0.5">
+                  {notes.length} note{notes.length === 1 ? '' : 's'} · {callStats.total} call{callStats.total === 1 ? '' : 's'} ({callStats.completed} connected) · Newest first
+                </p>
+              </div>
+            </div>
+
+            {/* Prominent Add Note Box */}
             <form
-              className="flex flex-col sm:flex-row gap-2 mb-5"
+              className="p-4 rounded-2xl neu-surface space-y-3"
               onSubmit={async (e) => {
                 e.preventDefault();
                 const trimmed = note.trim();
@@ -2512,155 +2683,257 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
                 }
               }}
             >
-              <textarea
-                data-testid="lead-note-input"
-                rows={2}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Write a detailed note about this lead…"
-                className={`${inputCls} min-h-[44px] py-2 resize-y flex-1`}
-              />
-              <Button
-                type="submit"
-                loading={savingNote}
-                disabled={savingNote || !note.trim()}
-                data-testid="lead-note-submit"
-                className="self-start sm:self-stretch px-5"
-              >
-                {savingNote ? 'Saving…' : 'Save Note'}
-              </Button>
+              <label className="block">
+                <span className="block text-xs font-semibold text-[#1C2433] mb-1.5">Add a Note</span>
+                <textarea
+                  data-testid="lead-note-input"
+                  rows={3}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Write call observations, parent/founder requirements, or next steps…"
+                  className={`${inputCls} min-h-[84px] py-2.5 resize-y w-full bg-white`}
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#778196]">
+                  Saved permanently to PostgreSQL with your name and IST timestamp
+                </span>
+                <Button
+                  type="submit"
+                  loading={savingNote}
+                  disabled={savingNote || !note.trim()}
+                  data-testid="lead-note-submit"
+                >
+                  {savingNote ? 'Saving…' : 'Save Note'}
+                </Button>
+              </div>
             </form>
 
-            <ol className="relative border-l border-[#E1E5ED] ml-2 space-y-4" data-testid="lead-notes-timeline">
-              {visibleTimeline.map((t: any) => {
-                const n = t.noteObj;
-                const isPrivileged = state.session?.role === 'Admin' || state.session?.role === 'Developer';
-                const isNoteAuthor =
-                  n &&
-                  ((n.authorId && n.authorId === state.session?.id) ||
-                    String(n.author || '').trim().toLowerCase() ===
-                      String(state.session?.name || '').trim().toLowerCase());
-                const canModifyNote =
-                  Boolean(n) && (isPrivileged || (isNoteAuthor && n.type !== 'Call' && !n.callId));
-                const isEditing = Boolean(n && editingNoteId === n.id);
+            {/* Timeline Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2 pt-1" data-testid="lead-timeline-filters">
+              {(
+                [
+                  { id: 'all', label: `All (${timeline.length})` },
+                  { id: 'notes', label: `Notes (${timeline.filter((i) => i.category === 'notes').length})` },
+                  { id: 'calls', label: `Calls (${timeline.filter((i) => i.category === 'calls').length})` },
+                  { id: 'followups', label: `Follow-ups (${timeline.filter((i) => i.category === 'followups').length})` },
+                  { id: 'status', label: `Status & Assignments (${timeline.filter((i) => i.category === 'status').length})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`lead-timeline-filter-${tab.id}`}
+                  onClick={() => {
+                    setTimelineFilter(tab.id);
+                    setShowAllActivity(false);
+                  }}
+                  className={cn(
+                    'px-3 py-1.5 rounded-full text-xs font-medium transition-colors',
+                    timelineFilter === tab.id
+                      ? 'bg-brand text-white shadow-sm'
+                      : 'bg-[#F0F2F7] text-[#5B6478] hover:bg-[#E4E8F0]'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-                return (
-                  <li key={t.id} className="ml-5" data-testid={n ? `lead-note-item-${n.id}` : undefined}>
-                    <span
-                      className={`absolute -left-[5px] w-2.5 h-2.5 rounded-full mt-1.5 ${
-                        n ? 'bg-[#6965ED]' : t.k === 'Call' ? 'bg-[#26A879]' : 'bg-slate-400'
-                      }`}
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <Badge tone={n ? (t.k === 'Call Note' ? 'info' : 'brand') : 'neutral'}>
-                          {t.k}
-                        </Badge>
-                        {t.author && (
-                          <span className="font-semibold text-[#1C2433]">{t.author}</span>
-                        )}
-                        <span className="text-[#778196]">· {formatActivityIst(t.t)}</span>
-                        {t.callId && (
-                          <span className="text-[11px] text-[#778196]">· Linked to call</span>
+            {/* Spacious Activity Entries */}
+            {visibleTimeline.length === 0 ? (
+              <p className="text-xs text-[#778196] py-6 text-center">
+                No activities match this filter yet.
+              </p>
+            ) : (
+              <div className="space-y-3" data-testid="lead-notes-timeline">
+                {visibleTimeline.map((t: any) => {
+                  const n = t.noteObj;
+                  const c = t.callObj;
+                  const isPrivileged = state.session?.role === 'Admin' || state.session?.role === 'Developer';
+                  const isNoteAuthor =
+                    n &&
+                    ((n.authorId && n.authorId === state.session?.id) ||
+                      String(n.author || '').trim().toLowerCase() ===
+                        String(state.session?.name || '').trim().toLowerCase());
+                  const canModifyNote =
+                    Boolean(n) && (isPrivileged || (isNoteAuthor && n.type !== 'Call' && !n.callId));
+                  const isEditing = Boolean(n && editingNoteId === n.id);
+
+                  return (
+                    <div
+                      key={t.id}
+                      data-testid={n ? `lead-note-item-${n.id}` : undefined}
+                      className="p-4 rounded-xl bg-white border border-[#E1E5ED] shadow-[0_1px_3px_rgba(28,36,51,0.04)] space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <Badge
+                            tone={
+                              n
+                                ? t.k === 'Call Note'
+                                  ? 'info'
+                                  : 'brand'
+                                : c
+                                ? 'success'
+                                : t.k === 'Follow-up'
+                                ? 'warning'
+                                : 'neutral'
+                            }
+                          >
+                            {t.k}
+                          </Badge>
+                          {t.author && (
+                            <span className="font-semibold text-[#1C2433]">{t.author}</span>
+                          )}
+                          <span className="text-[#778196]">· {formatActivityIst(t.t)}</span>
+                          {t.callId && (
+                            <span className="text-[11px] text-[#778196]">· Related call linked</span>
+                          )}
+                        </div>
+                        {canModifyNote && !isEditing && (
+                          <div className="flex items-center gap-3 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteId(n.id);
+                                setEditingNoteBody(n.body || '');
+                              }}
+                              className="text-[#778196] hover:text-brand font-medium"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await store.remove('notes', n.id);
+                                  toast.success('Note deleted');
+                                } catch {
+                                  toast.error('Failed to delete note');
+                                }
+                              }}
+                              className="text-[#778196] hover:text-[#E15B63] font-medium"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         )}
                       </div>
-                      {canModifyNote && !isEditing && (
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingNoteId(n.id);
-                              setEditingNoteBody(n.body || '');
-                            }}
-                            className="text-[#778196] hover:text-brand font-medium"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await store.remove('notes', n.id);
-                                toast.success('Note deleted');
-                              } catch {
-                                toast.error('Failed to delete note');
-                              }
-                            }}
-                            className="text-[#778196] hover:text-[#E15B63] font-medium"
-                          >
-                            Delete
-                          </button>
+
+                      {isEditing ? (
+                        <div className="space-y-2 pt-1">
+                          <textarea
+                            rows={3}
+                            value={editingNoteBody}
+                            onChange={(e) => setEditingNoteBody(e.target.value)}
+                            className={`${inputCls} w-full py-2 text-sm`}
+                          />
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              loading={savingEdit}
+                              disabled={savingEdit || !editingNoteBody.trim()}
+                              onClick={async () => {
+                                setSavingEdit(true);
+                                try {
+                                  await store.update('notes', n.id, { body: editingNoteBody.trim() });
+                                  setEditingNoteId(null);
+                                  toast.success('Note updated');
+                                } catch {
+                                  toast.error('Failed to update note');
+                                } finally {
+                                  setSavingEdit(false);
+                                }
+                              }}
+                            >
+                              Save Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={savingEdit}
+                              onClick={() => setEditingNoteId(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-[#1C2433] leading-relaxed whitespace-pre-wrap break-words">
+                          {t.text}
+                        </p>
+                      )}
+
+                      {c && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F0F2F7] text-xs">
+                          <span className="text-[#778196] tabular-nums">
+                            Connected talk-time: {formatTalkDuration(getConnectedTalkSeconds(c))}
+                          </span>
+                          {c.recordingUrl && String(c.recordingStatus || '').toLowerCase() === 'available' ? (
+                            <div className="flex items-center gap-2">
+                              <audio src={c.recordingUrl} controls preload="none" className="h-7 w-44" />
+                              <a
+                                href={`${c.recordingUrl}?download=1`}
+                                title="Download private recording"
+                                className="text-[#778196] hover:text-brand p-1 rounded"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          ) : c.recordingStatus === 'Processing' || c.recordingStatus === 'Failed' ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await fetch('/api/plivo/recordings/sync', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ callId: c.id }),
+                                });
+                                const d = await res.json().catch(() => ({}));
+                                toast[d.status === 'Available' ? 'success' : 'info'](
+                                  d.status === 'Available'
+                                    ? 'Recording recovered!'
+                                    : `Recording status: ${d.status || c.recordingStatus}`
+                                );
+                                await store.refresh();
+                              }}
+                              className="text-[11px] font-medium text-brand hover:underline"
+                            >
+                              {c.recordingStatus} · Retry
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-[#778196]">Recording Not Available</span>
+                          )}
                         </div>
                       )}
+
+                      {t.editedBy && (
+                        <p className="text-[11px] text-[#778196]">
+                          Edited by {t.editedBy} · {formatActivityIst(t.editedAt)}
+                        </p>
+                      )}
                     </div>
+                  );
+                })}
+              </div>
+            )}
 
-                    {isEditing ? (
-                      <div className="mt-2 space-y-2">
-                        <textarea
-                          rows={3}
-                          value={editingNoteBody}
-                          onChange={(e) => setEditingNoteBody(e.target.value)}
-                          className={`${inputCls} w-full py-2 text-sm`}
-                        />
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            loading={savingEdit}
-                            disabled={savingEdit || !editingNoteBody.trim()}
-                            onClick={async () => {
-                              setSavingEdit(true);
-                              try {
-                                await store.update('notes', n.id, { body: editingNoteBody.trim() });
-                                setEditingNoteId(null);
-                                toast.success('Note updated');
-                              } catch {
-                                toast.error('Failed to update note');
-                              } finally {
-                                setSavingEdit(false);
-                              }
-                            }}
-                          >
-                            Save Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={savingEdit}
-                            onClick={() => setEditingNoteId(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-sm text-[#1C2433] mt-1 whitespace-pre-wrap break-words">
-                        {t.text}
-                      </p>
-                    )}
-
-                    {t.editedBy && (
-                      <p className="text-[11px] text-[#778196] mt-0.5">
-                        Edited by {t.editedBy} · {formatActivityIst(t.editedAt)}
-                      </p>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-
-            {timeline.length > 10 && (
-              <div className="mt-4 pt-3 border-t border-[#E1E5ED]">
+            {filteredTimeline.length > 12 && (
+              <div className="pt-2 border-t border-[#E1E5ED]">
                 <button
                   type="button"
                   onClick={() => setShowAllActivity((v) => !v)}
                   className="text-xs font-semibold text-brand hover:underline"
                 >
-                  {showAllActivity ? 'Show recent 10 activities' : `Show all ${timeline.length} activities (older history)`}
+                  {showAllActivity
+                    ? 'Show recent 12 activities'
+                    : `Show all ${filteredTimeline.length} activities (older history)`}
                 </button>
               </div>
             )}
-          </div>
-        </Card>
+          </Card>
+        </div>
       </div>
 
       <FormModal
