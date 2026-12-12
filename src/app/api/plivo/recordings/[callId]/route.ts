@@ -77,8 +77,10 @@ export async function GET(
     }
 
     if (!upstream.ok || !upstream.body) {
-      await dbRepo.update('callLogs', call.id, { recordingStatus: 'Failed' }).catch(() => {});
-      return NextResponse.json({ error: 'Unable to retrieve recording stream' }, { status: 502 });
+      return NextResponse.json(
+        { error: 'Temporary error retrieving recording stream. Please retry.' },
+        { status: 502 }
+      );
     }
 
     const urlObj = new URL(req.url);

@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { toast } from 'sonner';
 import { motion } from 'framer-motion';
 import {
   AreaChart,
@@ -87,6 +88,30 @@ export default function OverviewView() {
   const [activeCallerModal, setActiveCallerModal] = useState<any | null>(null);
   const [activeCategoryModal, setActiveCategoryModal] = useState<string | null>(null);
   const [activeRecordingCall, setActiveRecordingCall] = useState<any | null>(null);
+  const [retryingRecordingId, setRetryingRecordingId] = useState<string | null>(null);
+
+  const handleRetryRecording = async (callId: string) => {
+    if (!callId || retryingRecordingId) return;
+    setRetryingRecordingId(callId);
+    try {
+      const res = await fetch('/api/plivo/recordings/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.status === 'Available') {
+        toast.success('Recording recovered and ready to play');
+      } else {
+        toast.info(`Recording status: ${data.status || 'Not Available'}`);
+      }
+      await store.refresh();
+    } catch {
+      toast.error('Recording retry failed — please try again');
+    } finally {
+      setRetryingRecordingId(null);
+    }
+  };
 
   const isCaller = state.session?.role === 'Caller';
   const currentUserName = state.session?.name || '';
@@ -948,6 +973,9 @@ export default function OverviewView() {
                     controls
                     autoPlay
                     src={activeRecordingCall.recordingUrl}
+                    onError={() =>
+                      toast.error('Unable to stream recording right now. Click Retry to refresh from Plivo.')
+                    }
                     className="w-full h-9"
                   />
                   <button
@@ -1039,9 +1067,29 @@ export default function OverviewView() {
                                 </a>
                               </div>
                             ) : c.recordingStatus === 'Processing' ? (
-                              <Badge tone="warning">Processing</Badge>
+                              <div className="inline-flex items-center gap-1.5">
+                                <Badge tone="warning">Processing</Badge>
+                                <button
+                                  type="button"
+                                  disabled={retryingRecordingId === c.id}
+                                  onClick={() => handleRetryRecording(c.id)}
+                                  className="text-[11px] font-medium text-brand hover:underline disabled:opacity-50"
+                                >
+                                  {retryingRecordingId === c.id ? 'Checking…' : 'Retry'}
+                                </button>
+                              </div>
                             ) : c.recordingStatus === 'Failed' ? (
-                              <Badge tone="danger">Failed</Badge>
+                              <div className="inline-flex items-center gap-1.5">
+                                <Badge tone="danger">Failed</Badge>
+                                <button
+                                  type="button"
+                                  disabled={retryingRecordingId === c.id}
+                                  onClick={() => handleRetryRecording(c.id)}
+                                  className="text-[11px] font-medium text-brand hover:underline disabled:opacity-50"
+                                >
+                                  {retryingRecordingId === c.id ? 'Retrying…' : 'Retry'}
+                                </button>
+                              </div>
                             ) : (
                               <span className="text-[#778196]">Not Available</span>
                             )}

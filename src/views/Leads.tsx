@@ -2382,15 +2382,47 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
                             <Download className="w-3.5 h-3.5" />
                           </a>
                         </div>
+                      ) : (c.recordingStatus === 'pending' || c.recordingStatus === 'Processing') &&
+                        c.technicalResult === 'Answered/Connected' ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch('/api/plivo/recordings/sync', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ callId: c.id }),
+                            });
+                            const d = await res.json().catch(() => ({}));
+                            toast[d.status === 'Available' ? 'success' : 'info'](
+                              d.status === 'Available' ? 'Recording recovered!' : `Recording status: ${d.status || 'Processing'}`
+                            );
+                            await store.refresh();
+                          }}
+                          className="text-[11px] text-brand hover:underline font-medium"
+                        >
+                          Processing · Retry
+                        </button>
+                      ) : c.recordingStatus === 'Failed' ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch('/api/plivo/recordings/sync', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ callId: c.id }),
+                            });
+                            const d = await res.json().catch(() => ({}));
+                            toast[d.status === 'Available' ? 'success' : 'info'](
+                              d.status === 'Available' ? 'Recording recovered!' : `Recording status: ${d.status || 'Failed'}`
+                            );
+                            await store.refresh();
+                          }}
+                          className="text-[11px] text-[#E15B63] hover:underline font-medium"
+                        >
+                          Failed · Retry
+                        </button>
                       ) : (
-                        <span className="text-[11px] text-[#778196]">
-                          {(c.recordingStatus === 'pending' || c.recordingStatus === 'Processing') &&
-                          c.technicalResult === 'Answered/Connected'
-                            ? 'Recording processing…'
-                            : c.recordingStatus === 'Failed'
-                            ? 'Recording failed'
-                            : 'Recording not available'}
-                        </span>
+                        <span className="text-[11px] text-[#778196]">Not Available</span>
                       )}
                     </div>
                   );

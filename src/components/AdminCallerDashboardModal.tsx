@@ -253,7 +253,7 @@ export function AdminCallerDashboardModal({
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-medium tabular-nums">{formatTalkDuration(c.duration || 0)}</span>
-                    {c.recordingUrl ? (
+                    {c.recordingUrl && String(c.recordingStatus || '').toLowerCase() === 'available' ? (
                       <audio controls preload="none" src={c.recordingUrl} className="h-7 w-44" />
                     ) : (
                       <span className="text-[11px] text-[#778196]">{c.recordingStatus || 'Not Available'}</span>

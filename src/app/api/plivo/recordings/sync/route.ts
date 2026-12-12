@@ -40,7 +40,16 @@ export async function POST(request: Request) {
     }
     const tr = String(target.technicalResult || '').toLowerCase();
     const isConnected = tr === 'answered/connected' || tr === 'completed';
-    const nextStatus = isConnected ? 'Failed' : 'Not Available';
+    const dur = Number(target.duration || target.recordingDuration || 0);
+    const endedAt = Date.parse(target.endTime || target.startTime || target.timestamp || '');
+    const isRecent = Number.isFinite(endedAt) && Date.now() - endedAt < 3 * 60 * 1000;
+    const nextStatus = target.providerRecordingUrl
+      ? 'Available'
+      : !isConnected || dur <= 1
+      ? 'Not Available'
+      : isRecent
+      ? 'Processing'
+      : 'Failed';
     await dbRepo.update('callLogs', target.id, { recordingStatus: nextStatus });
     return NextResponse.json({ success: true, synced: 0, status: nextStatus });
   }
