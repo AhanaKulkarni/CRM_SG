@@ -994,54 +994,72 @@ export default function OverviewView() {
                 No calls recorded for this period.
               </p>
             ) : (
-              <div className="overflow-x-auto max-h-80 overflow-y-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-[#F8FAFC] text-[#778196] uppercase text-[10px] tracking-wider sticky top-0 z-10">
+              <div className="w-full overflow-x-auto max-h-[380px] overflow-y-auto bg-white">
+                <table className="w-full min-w-[1120px] table-fixed text-xs text-left border-collapse">
+                  <colgroup>
+                    <col className="w-[120px]" />
+                    <col className="w-[160px]" />
+                    <col className="w-[130px]" />
+                    <col className="w-[96px]" />
+                    <col className="w-[136px]" />
+                    <col className="w-[104px]" />
+                    <col className="w-[96px]" />
+                    <col className="w-[88px]" />
+                    <col className="w-[140px]" />
+                    <col className="w-[130px]" />
+                  </colgroup>
+                  <thead className="bg-[#F4F6FA] text-[#5B6478] uppercase text-[10px] font-semibold tracking-wider sticky top-0 z-20 border-b border-[#E1E5ED] shadow-[0_1px_0_0_#E1E5ED]">
                     <tr>
-                      <th className="px-3 py-2">Caller</th>
-                      <th className="px-3 py-2">Lead</th>
-                      <th className="px-3 py-2">Phone</th>
-                      <th className="px-3 py-2">Direction</th>
-                      <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2">Date</th>
-                      <th className="px-3 py-2">Time (IST)</th>
-                      <th className="px-3 py-2">Talk-Time</th>
-                      <th className="px-3 py-2">Outcome</th>
-                      <th className="px-3 py-2">Recording</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Caller</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Lead</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Phone</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Direction</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Status</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Date</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Time (IST)</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Talk-Time</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Outcome</th>
+                      <th className="px-4 py-3 align-middle whitespace-nowrap">Recording</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E1E5ED]">
+                  <tbody className="divide-y divide-[#E1E5ED]/80 bg-white">
                     {visibleCalls.slice(0, 100).map((c: any) => {
                       const isIn = String(c.direction || '').toLowerCase() === 'inbound';
                       const talkSec = getConnectedTalkSeconds(c);
                       return (
-                        <tr key={c.id || c.plivoCallUuid} className="hover:bg-[#EEF1F6]/60">
-                          <td className="px-3 py-2 font-medium text-[#1C2433] whitespace-nowrap">{c.agent || '—'}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">
+                        <tr key={c.id || c.plivoCallUuid} className="hover:bg-[#F5F7FB] transition-colors">
+                          <td className="px-4 py-3 font-medium text-[#1C2433] truncate" title={c.agent || '—'}>
+                            {c.agent || '—'}
+                          </td>
+                          <td className="px-4 py-3 truncate" title={c.contact || ''}>
                             {c.leadId ? (
                               <Link
                                 href={`/app/leads/${c.leadId}`}
-                                className="text-brand font-medium hover:underline inline-flex items-center gap-1"
+                                className="text-brand font-medium hover:underline inline-flex items-center gap-1 max-w-full"
                               >
-                                {c.contact || 'View Lead'}
-                                <ArrowUpRight className="w-3 h-3" />
+                                <span className="truncate">{c.contact || 'View Lead'}</span>
+                                <ArrowUpRight className="w-3 h-3 shrink-0" />
                               </Link>
                             ) : (
-                              <span>{c.contact || '—'}</span>
+                              <span className="truncate block">{c.contact || '—'}</span>
                             )}
                           </td>
-                          <td className="px-3 py-2 tabular-nums text-[#778196] whitespace-nowrap">{c.phone || '—'}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">
+                          <td className="px-4 py-3 tabular-nums text-[#5B6478] whitespace-nowrap">{c.phone || '—'}</td>
+                          <td className="px-4 py-3 whitespace-nowrap">
                             <Badge tone={isIn ? 'info' : 'neutral'}>{isIn ? 'Inbound' : 'Outbound'}</Badge>
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap">{c.technicalResult || '—'}</td>
-                          <td className="px-3 py-2 tabular-nums whitespace-nowrap">{formatIstDateOnly(c)}</td>
-                          <td className="px-3 py-2 tabular-nums whitespace-nowrap">{formatIstTimeOnly(c)}</td>
-                          <td className="px-3 py-2 tabular-nums font-medium whitespace-nowrap">
+                          <td className="px-4 py-3 text-[#1C2433] truncate" title={c.technicalResult || ''}>
+                            {c.technicalResult || '—'}
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-[#1C2433] whitespace-nowrap">{formatIstDateOnly(c)}</td>
+                          <td className="px-4 py-3 tabular-nums text-[#5B6478] whitespace-nowrap">{formatIstTimeOnly(c)}</td>
+                          <td className="px-4 py-3 tabular-nums font-medium text-[#1C2433] whitespace-nowrap">
                             {formatTalkDuration(talkSec)}
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap">{c.disposition || '—'}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">
+                          <td className="px-4 py-3 text-[#1C2433] truncate" title={c.disposition || ''}>
+                            {c.disposition || '—'}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
                             {c.recordingUrl && String(c.recordingStatus || '').toLowerCase() === 'available' ? (
                               <div className="inline-flex items-center gap-2">
                                 <button
