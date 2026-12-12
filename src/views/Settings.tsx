@@ -81,7 +81,7 @@ export function WhiteLabelView() {
   const presets = [
     ['#1E2B6D', '#22C55E'],
     ['#0D9488', '#0EA5E9'],
-    ['#6965ED', '#8B83F6'],
+    ['#1D4ED8', '#0EA5E9'],
     ['#EA580C', '#E7A23A'],
     ['#2563EB', '#7C3AED'],
     ['#16A34A', '#65A30D'],
@@ -203,7 +203,7 @@ export function WhiteLabelView() {
                     <input
                       data-testid={`brand-${k}-color`}
                       type="color"
-                      value={b[k] || '#6965ED'}
+                      value={b[k] || '#1D4ED8'}
                       onChange={(e) => set({ [k]: e.target.value })}
                       className="h-9 w-12 rounded-lg border border-[#E1E5ED] cursor-pointer p-0.5"
                     />
@@ -335,7 +335,7 @@ export function WhiteLabelView() {
                         className="flex-1 rounded-t transition-all"
                         style={{
                           height: `${h}%`,
-                          background: i % 2 ? b.secondary || '#8B83F6' : b.primary || '#6965ED',
+                          background: i % 2 ? b.secondary || '#0EA5E9' : b.primary || '#1D4ED8',
                         }}
                       />
                     ))}
@@ -401,8 +401,8 @@ export function WhiteLabelView() {
                     set({
                       name: o.name,
                       short: o.name.split(' ')[0],
-                      primary: o.primary || '#6965ED',
-                      secondary: o.secondary || '#8B83F6',
+                      primary: o.primary || '#1D4ED8',
+                      secondary: o.secondary || '#0EA5E9',
                       logo: '',
                     });
                     toast.success(`${o.name} branding applied`);

@@ -282,7 +282,7 @@ export default function EmployeesView() {
             leadsHandled: 0,
             dealsWon: 0,
             joined: todayIso,
-            color: '#6965ED',
+            color: '#1D4ED8',
           }}
           searchKeys={['name', 'email', 'designation']}
           filters={[
@@ -527,7 +527,7 @@ export default function EmployeesView() {
               leadsHandled: 0,
               dealsWon: 0,
               joined: todayIso,
-              color: '#6965ED',
+              color: '#1D4ED8',
               ...v,
             });
             toast.success('Employee added');

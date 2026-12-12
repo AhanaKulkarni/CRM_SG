@@ -112,10 +112,10 @@ const TONE: Record<string, string> = {
   success: 'bg-[#26A879]/12 text-[#1d855f] ring-[#26A879]/25',
   warning: 'bg-[#E7A23A]/14 text-[#b3781e] ring-[#E7A23A]/30',
   danger: 'bg-[#E15B63]/12 text-[#bf3f47] ring-[#E15B63]/25',
-  brand: 'bg-[#6965ED]/12 text-[#524ed6] ring-[#6965ED]/25',
+  brand: 'bg-[#1D4ED8]/12 text-[#1E40AF] ring-[#1D4ED8]/25',
   info: 'bg-sky-500/12 text-sky-700 ring-sky-500/25',
   neutral: 'bg-[#E1E5ED]/70 text-[#4c566a] ring-[#778196]/20',
-  violet: 'bg-[#8B83F6]/14 text-[#6359d9] ring-[#8B83F6]/25',
+  violet: 'bg-[#0EA5E9]/14 text-[#0284C7] ring-[#0EA5E9]/25',
 };
 
 const AUTO: Record<string, string> = {
@@ -180,7 +180,7 @@ export function Badge({ children, tone, className }: any) {
   );
 }
 
-const COLORS = ['#6965ED', '#8B83F6', '#26A879', '#E7A23A', '#0EA5E9', '#EC4899', '#14B8A6', '#E15B63'];
+const COLORS = ['#1D4ED8', '#0EA5E9', '#26A879', '#E7A23A', '#0EA5E9', '#EC4899', '#14B8A6', '#E15B63'];
 
 export function Avatar({ name = '?', size = 32, color }: any) {
   const c =
@@ -379,7 +379,7 @@ export function Field({ f, value, onChange }: any) {
         data-testid={id}
         type="color"
         className="h-10 w-full rounded-xl border border-[#E1E5ED] cursor-pointer bg-white p-1"
-        value={value || '#6965ED'}
+        value={value || '#1D4ED8'}
         onChange={(e) => onChange(e.target.value)}
       />
     );
@@ -782,7 +782,7 @@ export function CrudTable({
                         checked={allVisibleSelected}
                         onChange={toggleSelectVisible}
                         data-testid={`${testid}-select-all`}
-                        className="w-4 h-4 rounded accent-[#6965ED] cursor-pointer"
+                        className="w-4 h-4 rounded accent-[#1D4ED8] cursor-pointer"
                       />
                     </th>
                   )}
@@ -814,7 +814,7 @@ export function CrudTable({
                           checked={selectedSet.has(r.id)}
                           onChange={() => toggleSelectRow(r.id)}
                           data-testid={`${testid}-select-${r.id}`}
-                          className="w-4 h-4 rounded accent-[#6965ED] cursor-pointer"
+                          className="w-4 h-4 rounded accent-[#1D4ED8] cursor-pointer"
                         />
                       </td>
                     )}

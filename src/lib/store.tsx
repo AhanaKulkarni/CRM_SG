@@ -178,8 +178,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (state.brand) {
       const b = state.brand;
       const root = document.documentElement;
-      root.style.setProperty('--brand', b.primary || '#6965ED');
-      root.style.setProperty('--brand2', b.secondary || '#8B83F6');
+      root.style.setProperty('--brand', b.primary || '#1D4ED8');
+      root.style.setProperty('--brand2', b.secondary || '#0EA5E9');
       document.title = `${b.name || 'AetherX'} · Business Platform`;
     }
   }, [state.brand]);

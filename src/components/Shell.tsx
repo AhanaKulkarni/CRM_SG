@@ -113,7 +113,7 @@ export const NAV_CALLER = [
 export const NAV = NAV_ADMIN;
 
 export function BrandMark({ brand, size = 32, light, collapsed = false }: any) {
-  const b = brand || { name: 'AetherX', primary: '#6965ED', secondary: '#8B83F6', logo: '/logo.png' };
+  const b = brand || { name: 'AetherX', primary: '#1D4ED8', secondary: '#0EA5E9', logo: '/logo.png' };
   return (
     <div className={cn('flex items-center gap-2.5 min-w-0', collapsed && 'justify-center')}>
       {b.logo ? (
@@ -126,7 +126,7 @@ export function BrandMark({ brand, size = 32, light, collapsed = false }: any) {
       ) : (
         <span
           className="rounded-xl flex items-center justify-center font-bold text-white shrink-0 shadow-sm"
-          style={{ width: size, height: size, background: b.primary || '#6965ED', fontSize: size * 0.46 }}
+          style={{ width: size, height: size, background: b.primary || '#1D4ED8', fontSize: size * 0.46 }}
         >
           {(b.short || b.name || 'A')[0]}
         </span>
@@ -235,12 +235,12 @@ function Sidebar({
                       {isActive && (
                         <span
                           className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
-                          style={{ background: state.brand?.primary || '#6965ED' }}
+                          style={{ background: state.brand?.primary || '#1D4ED8' }}
                         />
                       )}
                       <Icon
                         className="w-4 h-4 shrink-0 transition-colors"
-                        style={isActive ? { color: state.brand?.secondary || '#8B83F6' } : undefined}
+                        style={isActive ? { color: state.brand?.secondary || '#0EA5E9' } : undefined}
                       />
                       {(!collapsed || open) && <span className="truncate">{label}</span>}
                     </Link>
@@ -263,7 +263,7 @@ function Sidebar({
                 collapsed && !open && 'justify-center px-0'
               )}
             >
-              <ShieldCheck className="w-4 h-4 text-[#8B83F6] shrink-0" />
+              <ShieldCheck className="w-4 h-4 text-[#0EA5E9] shrink-0" />
               {(!collapsed || open) && <span className="truncate">Developer Mode</span>}
             </Link>
           </div>
@@ -494,7 +494,7 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
           >
             <span
               className="w-7 h-7 rounded-lg text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
-              style={{ background: o.primaryColor || o.primary || '#6965ED' }}
+              style={{ background: o.primaryColor || o.primary || '#1D4ED8' }}
             >
               {o.name[0]}
             </span>

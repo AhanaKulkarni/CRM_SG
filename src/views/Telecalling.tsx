@@ -304,7 +304,7 @@ function Dialer({ selectedLeadId, onSelectLead }: { selectedLeadId?: string; onS
                 localStorage.setItem('aetherx_plivo_recording', String(e.target.checked));
               }
             }}
-            className="rounded accent-[#6965ED]"
+            className="rounded accent-[#1D4ED8]"
           />
         </label>
       </div>

@@ -70,8 +70,8 @@ export default function AdminView() {
       users: 42,
       status: 'Active',
       created: '2026-01-15',
-      primary: '#6965ED',
-      secondary: '#8B83F6',
+      primary: '#1D4ED8',
+      secondary: '#0EA5E9',
       region: 'Mumbai (ap-south-1)',
     },
     {
@@ -283,8 +283,8 @@ export default function AdminView() {
               users: 5,
               status: 'Active',
               created: new Date().toISOString().slice(0, 10),
-              primary: '#6965ED',
-              secondary: '#8B83F6',
+              primary: '#1D4ED8',
+              secondary: '#0EA5E9',
               region: 'Mumbai (ap-south-1)',
             }}
             searchKeys={['name', 'domain']}
@@ -323,7 +323,7 @@ export default function AdminView() {
                   <span className="flex items-center gap-3">
                     <span
                       className="w-8 h-8 rounded-lg text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
-                      style={{ background: o.primary || '#6965ED' }}
+                      style={{ background: o.primary || '#1D4ED8' }}
                     >
                       {o.name[0]}
                     </span>
@@ -521,7 +521,7 @@ export default function AdminView() {
                 >
                   <span
                     className="w-7 h-7 rounded-md text-white text-xs font-bold flex items-center justify-center shrink-0"
-                    style={{ background: o.primary || '#6965ED' }}
+                    style={{ background: o.primary || '#1D4ED8' }}
                   >
                     {o.name[0]}
                   </span>
@@ -724,7 +724,7 @@ export default function AdminView() {
                           className="h-full rounded-full transition-all"
                           style={{
                             width: `${Math.min(100, (gb / 25) * 100)}%`,
-                            background: o.primary || '#6965ED',
+                            background: o.primary || '#1D4ED8',
                           }}
                         />
                       </div>

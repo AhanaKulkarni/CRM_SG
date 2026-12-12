@@ -1352,7 +1352,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           >
             <div className="h-12 px-4 bg-[#171C2C] text-white flex items-center justify-between">
               <div className="flex items-center gap-2 min-w-0">
-                <Phone className="w-4 h-4 text-[#8B83F6] shrink-0" />
+                <Phone className="w-4 h-4 text-[#0EA5E9] shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold truncate">AetherX Voice · {callerId}</p>
                   <p className="text-[10px] text-slate-400 truncate">
@@ -1530,7 +1530,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
                             localStorage.setItem('aetherx_plivo_recording', String(e.target.checked));
                           }
                         }}
-                        className="accent-[#6965ED]"
+                        className="accent-[#1D4ED8]"
                       />
                       <ShieldCheck className="w-3.5 h-3.5 text-brand" />
                       Record with consent

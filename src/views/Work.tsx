@@ -39,7 +39,7 @@ const TCOL: Record<string, string> = {
   Completed: '#26A879',
   Cancelled: '#E15B63',
   'To Do': '#94A3B8',
-  Review: '#8B83F6',
+  Review: '#0EA5E9',
   Done: '#26A879',
 };
 

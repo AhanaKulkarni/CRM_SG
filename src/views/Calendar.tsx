@@ -11,9 +11,9 @@ const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const TYPE_C: Record<string, string> = {
-  Meeting: '#6965ED',
+  Meeting: '#1D4ED8',
   Call: '#26A879',
-  Demo: '#8B83F6',
+  Demo: '#0EA5E9',
   Internal: '#E7A23A',
 };
 
@@ -26,7 +26,7 @@ function EventChip({ e, onClick }: any) {
       }}
       data-testid={`event-${e.id}`}
       className="w-full text-left truncate rounded px-1.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90 shadow-sm transition-opacity"
-      style={{ background: TYPE_C[e.type] || '#6965ED' }}
+      style={{ background: TYPE_C[e.type] || '#1D4ED8' }}
     >
       {e.time} {e.title}
     </button>
@@ -300,7 +300,7 @@ export default function CalendarView() {
               <Card
                 key={e.id}
                 className="p-3.5 border-l-4 cursor-pointer active:scale-[0.99] transition-transform"
-                style={{ borderLeftColor: TYPE_C[e.type] || '#6965ED' }}
+                style={{ borderLeftColor: TYPE_C[e.type] || '#1D4ED8' }}
                 onClick={() => setEdit(e)}
               >
                 <div className="flex justify-between items-start gap-2">

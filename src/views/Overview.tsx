@@ -75,7 +75,7 @@ import {
 } from '@/components/kit';
 
 const RANGES: Record<string, number> = { '7D': 7, '30D': 30, '90D': 12, '12M': 12 };
-export const SOURCE_COLORS = ['#6965ED', '#8B83F6', '#26A879', '#E7A23A', '#0EA5E9', '#EC4899', '#778196'];
+export const SOURCE_COLORS = ['#1D4ED8', '#0EA5E9', '#26A879', '#E7A23A', '#0EA5E9', '#EC4899', '#778196'];
 
 export default function OverviewView() {
   const store = useStore();
@@ -894,7 +894,7 @@ export default function OverviewView() {
                     <XAxis dataKey="hourLabel" tick={CHART.axis} axisLine={false} tickLine={false} interval={2} />
                     <YAxis tick={CHART.axis} axisLine={false} tickLine={false} allowDecimals={false} />
                     <Tooltip contentStyle={CHART.tooltip as React.CSSProperties} />
-                    <Bar dataKey="outbound" name="Outbound" stackId="d" fill="#6965ED" radius={[2, 2, 0, 0]} />
+                    <Bar dataKey="outbound" name="Outbound" stackId="d" fill="#1D4ED8" radius={[2, 2, 0, 0]} />
                     <Bar dataKey="inbound" name="Inbound" stackId="d" fill="#0EA5E9" radius={[2, 2, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>

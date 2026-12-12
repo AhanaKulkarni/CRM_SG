@@ -63,11 +63,11 @@ import {
 } from '@/components/kit';
 
 const STAGE_COLOR: Record<string, string> = {
-  New: '#6965ED',
+  New: '#1D4ED8',
   Assigned: '#3B82F6',
   Attempted: '#E7A23A',
   Contacted: '#0EA5E9',
-  Interested: '#8B83F6',
+  Interested: '#0EA5E9',
   'Follow-up Scheduled': '#EC4899',
   Qualified: '#14B8A6',
   Converted: '#26A879',
@@ -1684,7 +1684,7 @@ export function LeadsView() {
                           e.target.checked ? [...prev, cat] : prev.filter((x) => x !== cat)
                         )
                       }
-                      className="accent-[#6965ED]"
+                      className="accent-[#1D4ED8]"
                     />
                     <span className="truncate max-w-[130px]">{cat}</span>
                     <span className="text-[10px] opacity-80">({c.unassigned}/{c.total})</span>
@@ -1749,7 +1749,7 @@ export function LeadsView() {
                   type="checkbox"
                   checked={allocIncludeAssigned}
                   onChange={(e) => setAllocIncludeAssigned(e.target.checked)}
-                  className="accent-[#6965ED]"
+                  className="accent-[#1D4ED8]"
                   data-testid="alloc-include-assigned"
                 />
                 Include already-assigned leads (Reassign)
@@ -1760,7 +1760,7 @@ export function LeadsView() {
                     type="checkbox"
                     checked={allocUseSelected}
                     onChange={(e) => setAllocUseSelected(e.target.checked)}
-                    className="accent-[#6965ED]"
+                    className="accent-[#1D4ED8]"
                   />
                   Only {selectedLeadIds.length} table-selected
                 </label>
@@ -1837,7 +1837,7 @@ export function LeadsView() {
                           e.target.checked ? [...prev, c] : prev.filter((x) => x !== c)
                         )
                       }
-                      className="accent-[#6965ED]"
+                      className="accent-[#1D4ED8]"
                     />
                     {c}
                   </label>

@@ -87,7 +87,7 @@ export default function LoginPage() {
         <div className="max-w-lg fade-up">
           <p
             className="text-xs font-semibold tracking-[0.2em] uppercase mb-4"
-            style={{ color: b?.secondary || '#8B83F6' }}
+            style={{ color: b?.secondary || '#0EA5E9' }}
           >
             Enterprise Business Management
           </p>

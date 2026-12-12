@@ -29,7 +29,7 @@ import {
 } from '@/components/kit';
 
 const SEG = ['Enterprise', 'SMB', 'Startup'];
-const SEG_C = ['#8B83F6', '#0EA5E9', '#6965ED'];
+const SEG_C = ['#0EA5E9', '#0EA5E9', '#1D4ED8'];
 const todayIso = new Date().toISOString().slice(0, 10);
 
 export function CustomersView() {
