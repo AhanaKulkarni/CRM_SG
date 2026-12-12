@@ -4,6 +4,7 @@ import { prisma, isPostgresConfigured } from '@/lib/prisma';
 import { dbRepo } from '@/db/repo';
 import {
   closeEmployeeSession,
+  mergeIntervalsAndSumSeconds,
   sweepStaleEmployeeSessions,
   toIstDateKey,
 } from '@/lib/employeeSessions';
@@ -41,6 +42,9 @@ export async function GET(request: Request) {
       endIst = startIst;
     } else if (range === '7d' || range === 'last7days') {
       startIst = shiftIstDate(todayIst, -6);
+      endIst = todayIst;
+    } else if (range === '30d' || range === 'last30days') {
+      startIst = shiftIstDate(todayIst, -29);
       endIst = todayIst;
     } else if (range === 'custom' && (dateFromParam || dateToParam)) {
       startIst = dateFromParam || todayIst;
@@ -110,10 +114,19 @@ export async function GET(request: Request) {
       .map((c: any) => {
         const mine = todaySessions.filter((s) => s.userId === c.userId);
         const activeSession = mine.find((s) => s.status === 'Online') || null;
+        const latestSession = [...mine].sort((a, b) => b.loginAt.getTime() - a.loginAt.getTime())[0] || null;
+        const callerStatus: 'Online' | 'Inactive' | 'Offline' = activeSession
+          ? 'Online'
+          : latestSession?.status === 'Inactive'
+          ? 'Inactive'
+          : 'Offline';
+
         const firstLoginAt = mine.length > 0 ? mine[0].loginAt.toISOString() : null;
+        const allLoginsToday = mine.map((s) => s.loginAt.toISOString());
         const explicitLogouts = mine
           .filter((s) => s.logoutAt)
           .sort((a, b) => (b.logoutAt?.getTime() || 0) - (a.logoutAt?.getTime() || 0));
+        const allLogoutsToday = explicitLogouts.map((s) => s.logoutAt!.toISOString());
         const mostRecentLogoutAt =
           explicitLogouts.length > 0 && explicitLogouts[0].logoutAt
             ? explicitLogouts[0].logoutAt.toISOString()
@@ -123,12 +136,31 @@ export async function GET(request: Request) {
         )[0];
 
         const nowMs = Date.now();
-        const totalActiveSecToday = mine.reduce((sum, s) => {
-          if (s.status === 'Online') {
-            return sum + Math.max(s.durationSec, Math.round((nowMs - s.loginAt.getTime()) / 1000));
+        // Merge overlapping active intervals so multiple tabs/devices never double-count active time
+        const activeIntervals: Array<[number, number]> = mine.map((s) => {
+          const startMs = s.loginAt.getTime();
+          const endMs =
+            s.status === 'Online'
+              ? nowMs
+              : s.logoutAt
+              ? s.logoutAt.getTime()
+              : s.lastActiveAt.getTime();
+          return [startMs, Math.max(startMs, endMs)];
+        });
+        const totalActiveSecToday = mergeIntervalsAndSumSeconds(activeIntervals);
+
+        // Measurable inactive duration: time elapsed after lastActiveAt for Inactive/Interrupted sessions
+        const inactiveIntervals: Array<[number, number]> = [];
+        for (let i = 0; i < mine.length; i++) {
+          const s = mine[i];
+          if (s.status === 'Inactive' || s.logoutType === 'inactivity') {
+            const inactStart = s.lastActiveAt.getTime();
+            const nextLogin = mine[i + 1]?.loginAt.getTime();
+            const inactEnd = nextLogin && nextLogin > inactStart ? nextLogin : nowMs;
+            if (inactEnd > inactStart) inactiveIntervals.push([inactStart, inactEnd]);
           }
-          return sum + Math.max(0, s.durationSec || 0);
-        }, 0);
+        }
+        const totalInactiveSecToday = mergeIntervalsAndSumSeconds(inactiveIntervals);
 
         return {
           userId: c.userId,
@@ -136,13 +168,16 @@ export async function GET(request: Request) {
           email: c.email,
           role: c.role,
           operationalCompany: c.operationalCompany,
-          status: activeSession ? 'Online' : 'Offline',
+          status: callerStatus,
           activeSessionId: activeSession?.id || null,
           firstLoginAt,
           mostRecentLogoutAt,
+          allLoginsToday,
+          allLogoutsToday,
           lastSeenAt: lastSeenSession ? lastSeenSession.lastActiveAt.toISOString() : null,
           sessionsToday: mine.length,
           totalActiveSecToday,
+          totalInactiveSecToday,
         };
       });
 

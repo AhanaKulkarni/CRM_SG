@@ -6,6 +6,7 @@ import {
   closeEmployeeSession,
   createEmployeeSession,
   isSessionRevoked,
+  markExpiredSessionIfOpen,
 } from '@/lib/employeeSessions';
 
 export const SESSION_COOKIE_NAME = 'aetherx_session';
@@ -37,6 +38,9 @@ function verifySessionToken(token: string): any {
     const payload = JSON.parse(jsonStr);
 
     if (payload.exp && Date.now() > payload.exp) {
+      if (payload.sid) {
+        markExpiredSessionIfOpen(payload.sid, payload.exp).catch(() => {});
+      }
       return null;
     }
     return payload;

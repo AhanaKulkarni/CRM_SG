@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { RefreshCw, LogOut, Clock, Users } from 'lucide-react';
-import { Card, CardHead, Badge, Button, cn } from './kit';
+import { Card, Badge, Button, Modal, cn } from './kit';
 
 function formatIstDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -76,10 +76,11 @@ function sessionStatusLabel(s: any): { label: string; tone: 'success' | 'neutral
 }
 
 export function CallerAttendanceSection({ isPrivileged }: { isPrivileged: boolean }) {
-  const [range, setRange] = useState<'today' | 'yesterday' | '7d' | 'custom'>('today');
+  const [range, setRange] = useState<'today' | 'yesterday' | '7d' | '30d' | 'custom'>('today');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
+  const [detailCaller, setDetailCaller] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<{
     callerSummaries: any[];
@@ -161,6 +162,7 @@ export function CallerAttendanceSection({ isPrivileged }: { isPrivileged: boolea
             <option value="today">Today</option>
             <option value="yesterday">Yesterday</option>
             <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
             <option value="custom">Custom date range</option>
           </select>
 
@@ -220,11 +222,23 @@ export function CallerAttendanceSection({ isPrivileged }: { isPrivileged: boolea
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <Badge tone={c.status === 'Online' ? 'success' : 'neutral'}>
+                <Badge
+                  tone={
+                    c.status === 'Online'
+                      ? 'success'
+                      : c.status === 'Inactive'
+                      ? 'warning'
+                      : 'neutral'
+                  }
+                >
                   <span
                     className={cn(
                       'inline-block w-1.5 h-1.5 rounded-full mr-1',
-                      c.status === 'Online' ? 'bg-[#26A879]' : 'bg-[#778196]'
+                      c.status === 'Online'
+                        ? 'bg-[#26A879]'
+                        : c.status === 'Inactive'
+                        ? 'bg-[#E7A23A]'
+                        : 'bg-[#778196]'
                     )}
                   />
                   {c.status}
@@ -248,8 +262,10 @@ export function CallerAttendanceSection({ isPrivileged }: { isPrivileged: boolea
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-wider text-[#778196]">Sessions Today</p>
-                <p className="font-medium text-[#1C2433] tabular-nums mt-0.5">{c.sessionsToday}</p>
+                <p className="text-[10px] uppercase tracking-wider text-[#778196]">Inactive / Sessions</p>
+                <p className="font-medium text-[#1C2433] tabular-nums mt-0.5">
+                  {formatDuration(c.totalInactiveSecToday || 0)} · {c.sessionsToday}
+                </p>
               </div>
             </div>
 
@@ -258,16 +274,26 @@ export function CallerAttendanceSection({ isPrivileged }: { isPrivileged: boolea
                 <Clock className="w-3 h-3 shrink-0" />
                 Last seen: {formatIstTime(c.lastSeenAt)}
               </span>
-              {c.status === 'Online' && c.activeSessionId && (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleForceLogout(c.activeSessionId, c.name)}
-                  className="inline-flex items-center gap-1 text-[#E15B63] hover:underline font-medium shrink-0"
+                  onClick={() => setDetailCaller(c)}
+                  data-testid={`caller-attendance-history-btn-${c.email}`}
+                  className="text-brand hover:underline font-medium"
                 >
-                  <LogOut className="w-3 h-3" />
-                  Force Logout
+                  History
                 </button>
-              )}
+                {c.status === 'Online' && c.activeSessionId && (
+                  <button
+                    type="button"
+                    onClick={() => handleForceLogout(c.activeSessionId, c.name)}
+                    className="inline-flex items-center gap-1 text-[#E15B63] hover:underline font-medium"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    Force Logout
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         ))}
@@ -343,6 +369,81 @@ export function CallerAttendanceSection({ isPrivileged }: { isPrivileged: boolea
           </div>
         )}
       </div>
+
+      {/* Individual Caller Attendance History Modal */}
+      <Modal
+        open={Boolean(detailCaller)}
+        onClose={() => setDetailCaller(null)}
+        title={detailCaller ? `${detailCaller.name} — Attendance & Session History` : 'Attendance History'}
+        description={
+          detailCaller
+            ? `${detailCaller.email} · ${data.startIst === data.endIst ? data.startIst : `${data.startIst} to ${data.endIst}`} (IST)`
+            : ''
+        }
+        testid="caller-attendance-detail-modal"
+      >
+        {detailCaller && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl neu-surface">
+                <p className="text-[10px] uppercase text-[#778196]">Status</p>
+                <p className="font-semibold text-[#1C2433] mt-0.5">{detailCaller.status}</p>
+              </div>
+              <div className="p-3 rounded-xl neu-surface">
+                <p className="text-[10px] uppercase text-[#778196]">Sessions Today</p>
+                <p className="font-semibold text-[#1C2433] mt-0.5">{detailCaller.sessionsToday}</p>
+              </div>
+              <div className="p-3 rounded-xl neu-surface">
+                <p className="text-[10px] uppercase text-[#778196]">Active Today</p>
+                <p className="font-semibold text-brand mt-0.5">{formatDuration(detailCaller.totalActiveSecToday)}</p>
+              </div>
+              <div className="p-3 rounded-xl neu-surface">
+                <p className="text-[10px] uppercase text-[#778196]">Inactive Today</p>
+                <p className="font-semibold text-[#E7A23A] mt-0.5">
+                  {formatDuration(detailCaller.totalInactiveSecToday || 0)}
+                </p>
+              </div>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto divide-y divide-[#E1E5ED] border border-[#E1E5ED] rounded-xl bg-white">
+              {data.sessions.filter((s) => s.userId === detailCaller.userId).length === 0 ? (
+                <p className="p-4 text-xs text-[#778196] text-center">
+                  No sessions recorded for {detailCaller.name} in this date range.
+                </p>
+              ) : (
+                data.sessions
+                  .filter((s) => s.userId === detailCaller.userId)
+                  .map((s) => {
+                    const st = sessionStatusLabel(s);
+                    return (
+                      <div key={s.id} className="p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <Badge tone={st.tone}>{st.label}</Badge>
+                            <span className="font-medium text-[#1C2433] tabular-nums">
+                              {formatIstDate(s.loginAt, s.istDate)}
+                            </span>
+                            <span className="text-[10px] text-[#778196]" title={s.id}>
+                              SID: {String(s.id).slice(0, 8)}
+                            </span>
+                          </div>
+                          <p className="text-[#5B6478] tabular-nums">
+                            Login: {formatIstTime(s.loginAt)} · Logout:{' '}
+                            {s.logoutAt ? formatIstTime(s.logoutAt) : s.status === 'Online' ? 'Active' : 'Not received'} ·
+                            Last active: {formatIstTime(s.lastActiveAt)}
+                          </p>
+                        </div>
+                        <span className="font-semibold text-[#1C2433] tabular-nums">
+                          {formatDuration(s.durationSec)}
+                        </span>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </Card>
   );
 }
