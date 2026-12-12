@@ -815,45 +815,45 @@ export default function OverviewView() {
 
           {/* Caller-Wise Performance for Selected Date Range */}
           {displayedCallerAnalytics.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-[#E1E5ED]">
-              <table className="w-full text-xs text-left" data-testid="admin-caller-performance-table">
-                <thead className="bg-[#F0F2F7]/80 text-[#778196] uppercase text-[10px] tracking-wider">
+            <div className="overflow-x-auto rounded-xl border border-[#E1E5ED] bg-white">
+              <table className="w-full min-w-[780px] text-xs text-left border-collapse" data-testid="admin-caller-performance-table">
+                <thead className="bg-[#F4F6FA] text-[#5B6478] uppercase text-[10px] font-semibold tracking-wider border-b border-[#E1E5ED]">
                   <tr>
-                    <th className="px-3 py-2.5">Caller</th>
-                    <th className="px-3 py-2.5">Total</th>
-                    <th className="px-3 py-2.5">Out / In</th>
-                    <th className="px-3 py-2.5">Ans Out / In</th>
-                    <th className="px-3 py-2.5">Miss Out / In</th>
-                    <th className="px-3 py-2.5">Failed</th>
-                    <th className="px-3 py-2.5">Talk-Time</th>
-                    <th className="px-3 py-2.5">Avg Talk</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Caller</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Total</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Out / In</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Ans Out / In</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Miss Out / In</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Failed</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Talk-Time</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Avg Talk</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E1E5ED]">
+                <tbody className="divide-y divide-[#E1E5ED]/80">
                   {displayedCallerAnalytics.map((ca) => (
                     <tr
                       key={ca.callerName}
                       onClick={() => setSelectedCaller((prev) => (prev === ca.callerName ? 'ALL' : ca.callerName))}
                       className={cn(
-                        'hover:bg-[#EEF1F6]/70 cursor-pointer transition-colors',
+                        'hover:bg-[#F5F7FB] cursor-pointer transition-colors',
                         selectedCaller === ca.callerName && 'bg-brand/5'
                       )}
                     >
-                      <td className="px-3 py-2.5 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
-                      <td className="px-3 py-2.5 tabular-nums font-medium">{ca.totalAttempts}</td>
-                      <td className="px-3 py-2.5 tabular-nums font-medium">
+                      <td className="px-4 py-3 font-semibold text-[#1C2433] whitespace-nowrap">{ca.callerName}</td>
+                      <td className="px-4 py-3 tabular-nums font-medium whitespace-nowrap">{ca.totalAttempts}</td>
+                      <td className="px-4 py-3 tabular-nums font-medium whitespace-nowrap">
                         {ca.outboundCalls} / <span className="text-[#0EA5E9]">{ca.inboundCalls}</span>
                       </td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#26A879] font-medium">
+                      <td className="px-4 py-3 tabular-nums text-[#26A879] font-medium whitespace-nowrap">
                         {ca.answeredOutboundCalls} / {ca.answeredInboundCalls}
                       </td>
-                      <td className="px-3 py-2.5 tabular-nums">
+                      <td className="px-4 py-3 tabular-nums whitespace-nowrap">
                         <span className="text-[#E7A23A]">{ca.missedOutboundCalls}</span> /{' '}
                         <span className="text-[#E15B63]">{ca.missedInboundCalls}</span>
                       </td>
-                      <td className="px-3 py-2.5 tabular-nums text-[#E15B63]">{ca.failedCalls}</td>
-                      <td className="px-3 py-2.5 tabular-nums font-medium">{formatTalkDuration(ca.totalTalkSeconds)}</td>
-                      <td className="px-3 py-2.5 tabular-nums">{formatTalkDuration(ca.avgTalkSeconds)}</td>
+                      <td className="px-4 py-3 tabular-nums text-[#E15B63] whitespace-nowrap">{ca.failedCalls}</td>
+                      <td className="px-4 py-3 tabular-nums font-medium whitespace-nowrap">{formatTalkDuration(ca.totalTalkSeconds)}</td>
+                      <td className="px-4 py-3 tabular-nums whitespace-nowrap">{formatTalkDuration(ca.avgTalkSeconds)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -912,36 +912,36 @@ export default function OverviewView() {
               {dailyCallBuckets.length === 0 ? (
                 <p className="px-3.5 py-4 text-xs text-[#778196] text-center">No calls recorded in this date range.</p>
               ) : (
-                <div className="overflow-x-auto max-h-56 overflow-y-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-[#F8FAFC] text-[#778196] uppercase text-[10px] tracking-wider sticky top-0">
+                <div className="overflow-x-auto max-h-56 overflow-y-auto bg-white">
+                  <table className="w-full min-w-[720px] text-xs text-left border-collapse">
+                    <thead className="bg-[#F4F6FA] text-[#5B6478] uppercase text-[10px] font-semibold tracking-wider sticky top-0 z-10 border-b border-[#E1E5ED]">
                       <tr>
-                        <th className="px-3 py-2">Date (IST)</th>
-                        <th className="px-3 py-2">Total</th>
-                        <th className="px-3 py-2">Outbound</th>
-                        <th className="px-3 py-2">Inbound</th>
-                        <th className="px-3 py-2">Ans Out / In</th>
-                        <th className="px-3 py-2">Miss Out / In</th>
-                        <th className="px-3 py-2">Failed</th>
-                        <th className="px-3 py-2">Talk-Time</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Date (IST)</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Total</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Outbound</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Inbound</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Ans Out / In</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Miss Out / In</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Failed</th>
+                        <th className="px-4 py-2.5 whitespace-nowrap">Talk-Time</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E1E5ED]">
+                    <tbody className="divide-y divide-[#E1E5ED]/80">
                       {dailyCallBuckets.map((d) => (
-                        <tr key={d.dateIst} className="hover:bg-[#EEF1F6]/60">
-                          <td className="px-3 py-2 font-semibold text-[#1C2433] whitespace-nowrap">{d.dateIst}</td>
-                          <td className="px-3 py-2 tabular-nums font-medium">{d.total}</td>
-                          <td className="px-3 py-2 tabular-nums">{d.outbound}</td>
-                          <td className="px-3 py-2 tabular-nums text-[#0EA5E9]">{d.inbound}</td>
-                          <td className="px-3 py-2 tabular-nums text-[#26A879]">
+                        <tr key={d.dateIst} className="hover:bg-[#F5F7FB]">
+                          <td className="px-4 py-2.5 font-semibold text-[#1C2433] whitespace-nowrap">{d.dateIst}</td>
+                          <td className="px-4 py-2.5 tabular-nums font-medium whitespace-nowrap">{d.total}</td>
+                          <td className="px-4 py-2.5 tabular-nums whitespace-nowrap">{d.outbound}</td>
+                          <td className="px-4 py-2.5 tabular-nums text-[#0EA5E9] whitespace-nowrap">{d.inbound}</td>
+                          <td className="px-4 py-2.5 tabular-nums text-[#26A879] whitespace-nowrap">
                             {d.answeredOutbound} / {d.answeredInbound}
                           </td>
-                          <td className="px-3 py-2 tabular-nums">
+                          <td className="px-4 py-2.5 tabular-nums whitespace-nowrap">
                             <span className="text-[#E7A23A]">{d.missedOutbound}</span> /{' '}
                             <span className="text-[#E15B63]">{d.missedInbound}</span>
                           </td>
-                          <td className="px-3 py-2 tabular-nums text-[#E15B63]">{d.failed}</td>
-                          <td className="px-3 py-2 tabular-nums font-medium">{formatTalkDuration(d.talkSeconds)}</td>
+                          <td className="px-4 py-2.5 tabular-nums text-[#E15B63] whitespace-nowrap">{d.failed}</td>
+                          <td className="px-4 py-2.5 tabular-nums font-medium whitespace-nowrap">{formatTalkDuration(d.talkSeconds)}</td>
                         </tr>
                       ))}
                     </tbody>

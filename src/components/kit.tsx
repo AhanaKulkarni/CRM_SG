@@ -47,10 +47,10 @@ export function Card({ variant = 'neu', className, children, ...p }: any) {
 
 export function CardHead({ title, sub, right }: any) {
   return (
-    <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
+    <div className="flex items-start justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5">
       <div className="min-w-0">
         <h3 className="text-[15px] font-semibold text-[#1C2433] tracking-tight">{title}</h3>
-        {sub && <p className="text-xs text-[#778196] mt-0.5">{sub}</p>}
+        {sub && <p className="text-xs text-[#778196] mt-0.5 leading-relaxed">{sub}</p>}
       </div>
       {right}
     </div>
@@ -666,13 +666,13 @@ export function CrudTable({
 
   return (
     <Card variant="clean" className="overflow-hidden" data-testid={`${testid}-table`}>
-      <div className="flex flex-col lg:flex-row lg:items-center gap-3 p-4 sm:p-5 border-b border-[#E1E5ED] bg-[#F5F6FA]/60">
+      <div className="flex flex-col lg:flex-row lg:items-center gap-3 p-4 sm:p-5 border-b border-[#E1E5ED] bg-[#F4F6FA]/80">
         {title && (
           <h3 className="font-semibold text-[15px] text-[#1C2433] mr-auto">
             {title} <span className="text-[#778196] font-normal">· {filtered.length}</span>
           </h3>
         )}
-        <div className="flex flex-wrap items-center gap-2 lg:ml-auto w-full lg:w-auto">
+        <div className="flex flex-wrap items-center gap-2.5 lg:ml-auto w-full lg:w-auto">
           <SearchInput
             value={q}
             onChange={handleSearch}
@@ -683,7 +683,7 @@ export function CrudTable({
             <select
               key={fl.key}
               data-testid={`${testid}-filter-${fl.key}`}
-              className={cn(inputCls, 'w-full sm:w-auto')}
+              className={cn(inputCls, 'w-full sm:w-auto h-9 text-xs')}
               value={f[fl.key] || ''}
               onChange={(e) => handleFilter(fl.key, e.target.value)}
             >
@@ -773,7 +773,7 @@ export function CrudTable({
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wider text-[#778196] bg-[#F0F2F7]/70 border-b border-[#E1E5ED]">
+                <tr className="text-left text-[11px] uppercase tracking-wider text-[#5B6478] bg-[#F4F6FA] border-b border-[#E1E5ED]">
                   {selectable && (
                     <th className="w-10 px-4 py-3">
                       <input
