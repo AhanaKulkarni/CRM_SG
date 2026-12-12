@@ -2091,6 +2091,11 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
   const [note, setNote] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteBody, setEditingNoteBody] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [showAllActivity, setShowAllActivity] = useState(false);
 
   if (!lead) {
     return (
@@ -2108,7 +2113,12 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
     );
   }
 
-  const notes = (state.notes || []).filter((n: any) => n.related === lead.name || n.related === lead.company);
+  const notes = (state.notes || []).filter((n: any) =>
+    n.leadId
+      ? n.leadId === lead.id
+      : n.related === lead.name ||
+        (lead.company && lead.company !== 'Direct Lead' && n.related === lead.company)
+  );
   const leadPhone10 = String(lead.phone || '').replace(/\D/g, '').slice(-10);
   const currentUserName = state.session?.name;
   const calls = (state.calls || [])
@@ -2133,28 +2143,65 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
     failed: calls.filter((c: any) => c.technicalResult === 'Failed').length,
   };
 
+  const formatActivityIst = (ts: any) => {
+    if (!ts) return '—';
+    const raw = String(ts).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return fmtDate(raw);
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return fmtDate(raw);
+    return (
+      d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }) + ' IST'
+    );
+  };
+
   const timeline = [
     ...calls.map((c: any) => ({
-      t: c.date,
-      text: `${c.direction} call by ${c.agent} — ${c.disposition}${c.technicalResult ? ` (${c.technicalResult})` : ''}`,
+      id: `call-${c.id}`,
+      t: c.startTime || c.timestamp || c.createdAt || c.date || lead.created,
+      text: `${c.direction} call by ${c.agent} — ${c.disposition}${c.technicalResult ? ` (${c.technicalResult})` : ''}${c.notes ? ` · "${c.notes}"` : ''}`,
       k: 'Call',
+      author: c.agent,
     })),
     ...notes.map((n: any) => ({
-      t: n.date,
-      text: `${n.author} added note: "${n.title || n.body?.slice(0, 40)}"`,
-      k: 'Note',
+      id: `note-${n.id}`,
+      noteObj: n,
+      t: n.createdAt || n.date || n.updatedAt || lead.created,
+      text: n.body || n.title || '',
+      k: n.type === 'Call' || n.callId ? 'Call Note' : 'Lead Note',
+      author: n.author,
+      callId: n.callId || '',
+      editedBy: n.editedBy || '',
+      editedAt: n.editedAt || '',
     })),
-    ...(lead.assignmentHistory || []).map((h: any) => ({
+    ...(lead.assignmentHistory || []).map((h: any, idx: number) => ({
+      id: `assign-${idx}`,
       t: h.at || lead.created,
       text: `Reassigned from ${h.from} to ${h.to} by ${h.by || 'Admin'}`,
       k: 'Assignment',
+      author: h.by || 'Admin',
     })),
     {
-      t: lead.created || todayIso,
+      id: 'created',
+      t: lead.createdAt || lead.created || todayIso,
       text: `Lead captured from ${lead.source} and assigned to ${lead.owner || 'Unassigned'}`,
       k: 'Created',
+      author: 'System',
     },
-  ].sort((a, b) => String(b.t).localeCompare(String(a.t)));
+  ].sort((a, b) => {
+    const ta = Date.parse(String(a.t || ''));
+    const tb = Date.parse(String(b.t || ''));
+    if (Number.isFinite(ta) && Number.isFinite(tb)) return tb - ta;
+    return String(b.t).localeCompare(String(a.t));
+  });
+  const visibleTimeline = showAllActivity ? timeline : timeline.slice(0, 10);
 
   const stageIdx = STAGES.indexOf(lead.status);
   const isDNC = lead.status === 'Do Not Call' || lead.dnc;
@@ -2431,47 +2478,187 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
             )}
           </div>
 
-          <CardHead title="Activity & tracking" sub="Every touchpoint with this lead" />
+          <CardHead
+            title="Notes & Activity History"
+            sub={`${notes.length} note${notes.length === 1 ? '' : 's'} · ${timeline.length} total activities (newest first)`}
+          />
           <div className="px-5 pb-5">
             <form
-              className="flex gap-2 mb-5"
-              onSubmit={(e) => {
+              className="flex flex-col sm:flex-row gap-2 mb-5"
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (!note.trim()) return;
-                store.add('notes', {
-                  title: 'Lead note',
-                  body: note,
-                  type: 'Lead',
-                  related: lead.name,
-                  author: state.session?.name || 'You',
-                  date: todayIso,
-                  pinned: false,
-                });
-                setNote('');
-                toast.success('Note added');
+                const trimmed = note.trim();
+                if (!trimmed || savingNote) return;
+                setSavingNote(true);
+                try {
+                  const res = await store.add('notes', {
+                    title: 'Lead note',
+                    body: trimmed,
+                    type: 'Lead',
+                    leadId: lead.id,
+                    related: lead.name,
+                    author: state.session?.name || 'You',
+                    authorId: state.session?.id || '',
+                    date: new Date().toISOString(),
+                    pinned: false,
+                  });
+                  if (!res) throw new Error('Failed to save note');
+                  setNote('');
+                  toast.success('Note saved to lead history');
+                } catch (err: any) {
+                  toast.error(err?.message || 'Failed to save note. Please retry.');
+                } finally {
+                  setSavingNote(false);
+                }
               }}
             >
-              <input
+              <textarea
                 data-testid="lead-note-input"
+                rows={2}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Add a note about this lead…"
-                className={inputCls}
+                placeholder="Write a detailed note about this lead…"
+                className={`${inputCls} min-h-[44px] py-2 resize-y flex-1`}
               />
-              <Button data-testid="lead-note-submit">Add</Button>
+              <Button
+                type="submit"
+                loading={savingNote}
+                disabled={savingNote || !note.trim()}
+                data-testid="lead-note-submit"
+                className="self-start sm:self-stretch px-5"
+              >
+                {savingNote ? 'Saving…' : 'Save Note'}
+              </Button>
             </form>
 
-            <ol className="relative border-l border-[#E1E5ED] ml-2 space-y-4">
-              {timeline.map((t: any, i: number) => (
-                <li key={i} className="ml-5">
-                  <span className="absolute -left-[5px] w-2.5 h-2.5 rounded-full bg-brand mt-1.5" />
-                  <p className="text-sm text-slate-700">{t.text}</p>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {t.k} · {fmtDate(t.t)}
-                  </p>
-                </li>
-              ))}
+            <ol className="relative border-l border-[#E1E5ED] ml-2 space-y-4" data-testid="lead-notes-timeline">
+              {visibleTimeline.map((t: any) => {
+                const n = t.noteObj;
+                const isPrivileged = state.session?.role === 'Admin' || state.session?.role === 'Developer';
+                const isNoteAuthor =
+                  n &&
+                  ((n.authorId && n.authorId === state.session?.id) ||
+                    String(n.author || '').trim().toLowerCase() ===
+                      String(state.session?.name || '').trim().toLowerCase());
+                const canModifyNote =
+                  Boolean(n) && (isPrivileged || (isNoteAuthor && n.type !== 'Call' && !n.callId));
+                const isEditing = Boolean(n && editingNoteId === n.id);
+
+                return (
+                  <li key={t.id} className="ml-5" data-testid={n ? `lead-note-item-${n.id}` : undefined}>
+                    <span
+                      className={`absolute -left-[5px] w-2.5 h-2.5 rounded-full mt-1.5 ${
+                        n ? 'bg-[#6965ED]' : t.k === 'Call' ? 'bg-[#26A879]' : 'bg-slate-400'
+                      }`}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <Badge tone={n ? (t.k === 'Call Note' ? 'info' : 'brand') : 'neutral'}>
+                          {t.k}
+                        </Badge>
+                        {t.author && (
+                          <span className="font-semibold text-[#1C2433]">{t.author}</span>
+                        )}
+                        <span className="text-[#778196]">· {formatActivityIst(t.t)}</span>
+                        {t.callId && (
+                          <span className="text-[11px] text-[#778196]">· Linked to call</span>
+                        )}
+                      </div>
+                      {canModifyNote && !isEditing && (
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoteId(n.id);
+                              setEditingNoteBody(n.body || '');
+                            }}
+                            className="text-[#778196] hover:text-brand font-medium"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await store.remove('notes', n.id);
+                                toast.success('Note deleted');
+                              } catch {
+                                toast.error('Failed to delete note');
+                              }
+                            }}
+                            className="text-[#778196] hover:text-[#E15B63] font-medium"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {isEditing ? (
+                      <div className="mt-2 space-y-2">
+                        <textarea
+                          rows={3}
+                          value={editingNoteBody}
+                          onChange={(e) => setEditingNoteBody(e.target.value)}
+                          className={`${inputCls} w-full py-2 text-sm`}
+                        />
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            loading={savingEdit}
+                            disabled={savingEdit || !editingNoteBody.trim()}
+                            onClick={async () => {
+                              setSavingEdit(true);
+                              try {
+                                await store.update('notes', n.id, { body: editingNoteBody.trim() });
+                                setEditingNoteId(null);
+                                toast.success('Note updated');
+                              } catch {
+                                toast.error('Failed to update note');
+                              } finally {
+                                setSavingEdit(false);
+                              }
+                            }}
+                          >
+                            Save Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={savingEdit}
+                            onClick={() => setEditingNoteId(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-[#1C2433] mt-1 whitespace-pre-wrap break-words">
+                        {t.text}
+                      </p>
+                    )}
+
+                    {t.editedBy && (
+                      <p className="text-[11px] text-[#778196] mt-0.5">
+                        Edited by {t.editedBy} · {formatActivityIst(t.editedAt)}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
+
+            {timeline.length > 10 && (
+              <div className="mt-4 pt-3 border-t border-[#E1E5ED]">
+                <button
+                  type="button"
+                  onClick={() => setShowAllActivity((v) => !v)}
+                  className="text-xs font-semibold text-brand hover:underline"
+                >
+                  {showAllActivity ? 'Show recent 10 activities' : `Show all ${timeline.length} activities (older history)`}
+                </button>
+              </div>
+            )}
           </div>
         </Card>
       </div>

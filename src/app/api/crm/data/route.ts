@@ -189,6 +189,18 @@ export async function GET() {
       )
     : all.reminders || [];
 
+  const scopedLeadIds = new Set(scopedLeads.map((l: any) => l.id));
+  const scopedLeadNames = new Set(scopedLeads.map((l: any) => String(l.name || '').trim()).filter(Boolean));
+  const scopedNotes = isCaller
+    ? (all.notes || []).filter((n: any) => {
+        if (n.leadId) return scopedLeadIds.has(n.leadId);
+        if (n.type === 'Lead' || n.type === 'Call') {
+          return Boolean(n.related && scopedLeadNames.has(String(n.related).trim()));
+        }
+        return n.authorId === user.id || n.author === callerName;
+      })
+    : all.notes || [];
+
   return NextResponse.json({
     session: { ...user, operationalCompany: callerCompany },
     brand,
@@ -204,7 +216,7 @@ export async function GET() {
     notifications: scopedNotifications,
     campaigns: scopedCampaigns,
     calls: scopedCalls,
-    notes: all.notes || [],
+    notes: scopedNotes,
     invoices: all.invoices || [],
     channels: scopedChannels,
     messages: scopedMessages,

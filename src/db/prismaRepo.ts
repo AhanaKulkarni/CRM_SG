@@ -67,6 +67,10 @@ function sanitizeRecord(collection: string, item: any) {
     base.auto = Boolean(base.auto);
     base.acknowledged = Boolean(base.acknowledged);
   }
+  if (collection === 'notes') {
+    base.pinned = Boolean(base.pinned);
+    base.editHistory = Array.isArray(base.editHistory) ? base.editHistory : [];
+  }
   return base;
 }
 

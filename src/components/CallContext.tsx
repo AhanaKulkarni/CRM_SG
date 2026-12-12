@@ -1147,6 +1147,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         ? Math.max(wrapCall.durationSec || 0, existing?.duration || 0)
         : 0;
 
+    let savedCallId = existing?.id || '';
     if (existing) {
       await store.update('calls', existing.id, {
         technicalResult: techResult,
@@ -1159,7 +1160,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         notes,
       });
     } else {
-      await store.add('calls', {
+      const createdCall = await store.add('calls', {
         providerCallId: wrapCall.callUuid,
         provider: 'plivo',
         employeeId: wrapCall.employeeId,
@@ -1182,6 +1183,22 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         followUpTime: fuTime,
         recordingUrl: '',
         notes,
+      });
+      savedCallId = createdCall?.id || wrapCall.callUuid || '';
+    }
+
+    if (notes.trim() && (wrapCall.leadId || wrapCall.contactName)) {
+      await store.add('notes', {
+        title: `Call Note (${normalizedDisp})`,
+        body: notes.trim(),
+        type: 'Call',
+        leadId: wrapCall.leadId || '',
+        callId: savedCallId || wrapCall.callUuid || '',
+        related: wrapCall.contactName || wrapCall.company || '',
+        author: wrapCall.employeeName || state.session?.name || 'Caller',
+        authorId: wrapCall.employeeId || state.session?.id || '',
+        date: new Date().toISOString(),
+        pinned: false,
       });
     }
 

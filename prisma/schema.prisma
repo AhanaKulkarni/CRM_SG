@@ -318,18 +318,25 @@ model CallLog {
 }
 
 model Note {
-  id        String   @id
-  orgId     String?  @map("org_id")
-  title     String
-  body      String
-  type      String   @default("Internal")
-  related   String?  @default("")
-  author    String
-  date      String
-  pinned    Boolean  @default(false)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id          String   @id
+  orgId       String?  @map("org_id")
+  leadId      String?  @default("") @map("lead_id")
+  callId      String?  @default("") @map("call_id")
+  title       String
+  body        String
+  type        String   @default("Internal")
+  related     String?  @default("")
+  author      String
+  authorId    String?  @default("") @map("author_id")
+  date        String
+  pinned      Boolean  @default(false)
+  editedBy    String?  @default("") @map("edited_by")
+  editedAt    String?  @default("") @map("edited_at")
+  editHistory Json     @default("[]") @map("edit_history")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
 
+  @@index([leadId])
   @@map("notes")
 }
 

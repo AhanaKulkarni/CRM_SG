@@ -70,8 +70,40 @@ export async function PUT(
       delete patch.assignmentHistory;
     }
     let prevRecord: any = null;
-    if (params.collection === 'employees' || params.collection === 'users') {
+    if (params.collection === 'employees' || params.collection === 'users' || params.collection === 'notes') {
       prevRecord = await dbRepo.find(colKey, (r: any) => r.id === params.id);
+    }
+    if (params.collection === 'notes') {
+      if (!prevRecord) {
+        return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+      }
+      const isNoteOwner =
+        (prevRecord.authorId && prevRecord.authorId === user.id) ||
+        String(prevRecord.author || '').trim().toLowerCase() === String(user.name || '').trim().toLowerCase();
+      const isPrivileged = user.role === 'Admin' || user.role === 'Developer';
+      if (!isPrivileged && !isNoteOwner) {
+        return NextResponse.json({ error: 'Forbidden: You can only edit your own notes.' }, { status: 403 });
+      }
+      if (!isPrivileged && (prevRecord.type === 'Call' || prevRecord.callId)) {
+        return NextResponse.json({ error: 'Forbidden: Historical call notes cannot be overwritten.' }, { status: 403 });
+      }
+      const nowIso = new Date().toISOString();
+      const prevHistory = Array.isArray(prevRecord.editHistory) ? prevRecord.editHistory : [];
+      if (typeof patch.body === 'string' && patch.body !== prevRecord.body) {
+        patch.editHistory = [
+          ...prevHistory,
+          { previousBody: prevRecord.body, editedBy: user.name, editedAt: nowIso },
+        ];
+        patch.editedBy = user.name;
+        patch.editedAt = nowIso;
+        await dbRepo.insert('activityLogs', {
+          who: user.name,
+          what: 'edited note',
+          target: prevRecord.related || prevRecord.leadId || 'Lead',
+          type: 'notes',
+          time: nowIso,
+        });
+      }
     }
     const updated = await dbRepo.update(colKey, params.id, patch);
     if (!updated) {
@@ -162,6 +194,29 @@ export async function DELETE(
         { error: 'Forbidden: Callers cannot delete leads.' },
         { status: 403 }
       );
+    }
+    if (params.collection === 'notes') {
+      const existingNote = await dbRepo.find('notes', (n: any) => n.id === params.id);
+      if (!existingNote) {
+        return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+      }
+      const isNoteOwner =
+        (existingNote.authorId && existingNote.authorId === user.id) ||
+        String(existingNote.author || '').trim().toLowerCase() === String(user.name || '').trim().toLowerCase();
+      const isPrivileged = user.role === 'Admin' || user.role === 'Developer';
+      if (!isPrivileged && !isNoteOwner) {
+        return NextResponse.json({ error: 'Forbidden: You can only delete your own notes.' }, { status: 403 });
+      }
+      if (!isPrivileged && (existingNote.type === 'Call' || existingNote.callId)) {
+        return NextResponse.json({ error: 'Forbidden: Historical call notes cannot be deleted.' }, { status: 403 });
+      }
+      await dbRepo.insert('activityLogs', {
+        who: user.name,
+        what: 'deleted note',
+        target: existingNote.related || existingNote.leadId || 'Lead',
+        type: 'notes',
+        time: new Date().toISOString(),
+      });
     }
     const success = await dbRepo.delete(colKey, params.id);
     if (!success) {

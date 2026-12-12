@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
+import { isLeadOwnedByUser } from '@/lib/rbac';
 
 const VALID_COLLECTIONS: Record<string, string> = {
   leads: 'leads',
@@ -53,14 +54,29 @@ export async function POST(
     if (user.role === 'Caller' && params.collection === 'leads') {
       body.owner = user.name;
     }
+    if (params.collection === 'notes') {
+      if (user.role === 'Caller' && body.leadId) {
+        const targetLead = await dbRepo.find('leads', (l: any) => l.id === body.leadId);
+        const employees = (await dbRepo.get('employees')) || [];
+        if (!targetLead || !isLeadOwnedByUser(targetLead, user, employees)) {
+          return NextResponse.json(
+            { error: 'Forbidden: You can only add notes to leads assigned to you.' },
+            { status: 403 }
+          );
+        }
+      }
+      body.author = body.author || user.name;
+      body.authorId = body.authorId || user.id;
+      body.date = body.date || new Date().toISOString();
+    }
     const created = await dbRepo.insert(colKey, body);
 
     // Also trigger activity log if applicable
-    if (['leads', 'customers', 'invoices', 'calls', 'tasks'].includes(params.collection)) {
-      const targetName = body.company || body.name || body.title || body.number || 'record';
+    if (['leads', 'customers', 'invoices', 'calls', 'tasks', 'notes'].includes(params.collection)) {
+      const targetName = body.related || body.company || body.name || body.title || body.number || 'record';
       await dbRepo.insert('activityLogs', {
         who: user.name,
-        what: `created ${params.collection.slice(0, -1)}`,
+        what: params.collection === 'notes' ? 'added note' : `created ${params.collection.slice(0, -1)}`,
         target: targetName,
         type: params.collection,
         time: new Date().toISOString(),
