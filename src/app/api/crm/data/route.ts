@@ -104,13 +104,15 @@ export async function GET() {
     const isConnected = trLower === 'answered/connected' || trLower === 'completed';
     const callAgeMs = Date.now() - (Date.parse(c.endTime || c.startTime || c.timestamp || '') || 0);
 
+    const durSec = Number(c.duration || c.recordingDuration || 0);
+    const storedStatus = String(c.recordingStatus || '').trim();
     let normalizedRecStatus: 'Available' | 'Processing' | 'Failed' | 'Not Available' = 'Not Available';
     if (hasRec) {
-      normalizedRecStatus = String(c.recordingStatus || '').toLowerCase() === 'failed' ? 'Failed' : 'Available';
-    } else if (isConnected) {
-      normalizedRecStatus = callAgeMs > 10 * 60_000 ? 'Failed' : 'Processing';
-    } else {
+      normalizedRecStatus = 'Available';
+    } else if (storedStatus === 'Not Available' || !isConnected || durSec <= 1) {
       normalizedRecStatus = 'Not Available';
+    } else {
+      normalizedRecStatus = callAgeMs > 10 * 60_000 ? 'Failed' : 'Processing';
     }
 
     return {
