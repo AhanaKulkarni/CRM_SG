@@ -246,6 +246,7 @@ export function LeadsView() {
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importBatchStatus, setImportBatchStatus] = useState('');
+  const [failedBatchPayloads, setFailedBatchPayloads] = useState<Array<{ rowNumber: number; lead: any }>>([]);
   const [importReport, setImportReport] = useState<{
     total: number;
     imported: number;
@@ -259,6 +260,136 @@ export function LeadsView() {
     totalInDb?: number;
     failedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }>;
   } | null>(null);
+
+  const runBulkImportBatches = async (
+    payloadItems: Array<{ rowNumber: number; lead: any }>,
+    totalRowCount: number,
+    isRetry = false
+  ) => {
+    setImporting(true);
+    setImportProgress(5);
+    setImportBatchStatus(isRetry ? 'Retrying failed batches…' : 'Preparing batches…');
+    setBulkError('');
+
+    const BATCH_SIZE = 100;
+    const totalBatches = Math.ceil(payloadItems.length / BATCH_SIZE);
+    let totalImported = isRetry ? importReport?.imported || 0 : 0;
+    let totalUpdated = isRetry ? importReport?.updated || 0 : 0;
+    let totalCrmDups = isRetry ? importReport?.crmDuplicates || 0 : 0;
+    let totalFileDups = isRetry ? importReport?.fileDuplicates || 0 : 0;
+    let totalInvalid = isRetry ? importReport?.invalid || 0 : 0;
+    let totalNeedsReview = isRetry ? importReport?.needsReview || 0 : 0;
+    let totalFailed = 0;
+    let lastTotalInDb: number | undefined = importReport?.totalInDb;
+    const allFailedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }> = isRetry
+      ? (importReport?.failedRows || []).filter((r) => r.status !== 'Batch Failed')
+      : [];
+    const nextFailedPayloads: Array<{ rowNumber: number; lead: any }> = [];
+
+    try {
+      for (let b = 0; b < totalBatches; b++) {
+        const start = b * BATCH_SIZE;
+        const slice = payloadItems.slice(start, start + BATCH_SIZE);
+        setImportBatchStatus(
+          `Uploading batch ${b + 1} of ${totalBatches} (${start + slice.length}/${payloadItems.length} rows)…`
+        );
+        setImportProgress(Math.round(((b + 0.5) / totalBatches) * 95));
+
+        let batchSucceeded = false;
+        let lastBatchErr: any = null;
+        for (let attempt = 1; attempt <= 3 && !batchSucceeded; attempt++) {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 45000);
+          try {
+            const res = await fetch('/api/crm/leads/bulk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: ctrl.signal,
+              body: JSON.stringify({
+                rows: slice,
+                defaultOwner: isCaller ? currentUser : bulkOwner,
+                defaultCategory: bulkCategory,
+                defaultOperationalCompany:
+                  bulkCategory === 'BrainNeti' || bulkCategory === 'StartAppGuru'
+                    ? bulkCategory
+                    : store.workspace && store.workspace !== 'ALL'
+                      ? store.workspace
+                      : '',
+                duplicateMode,
+              }),
+            });
+            clearTimeout(timer);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(data?.error || `Batch ${b + 1} failed (${res.status})`);
+            }
+            totalImported += data.imported || 0;
+            totalUpdated += data.updated || 0;
+            totalCrmDups += data.crmDuplicates || 0;
+            totalFileDups += data.fileDuplicates || 0;
+            totalInvalid += data.invalid || 0;
+            totalNeedsReview += data.needsReview || 0;
+            if (typeof data.totalInDb === 'number') lastTotalInDb = data.totalInDb;
+            if (Array.isArray(data.failedRows)) allFailedRows.push(...data.failedRows);
+            batchSucceeded = true;
+          } catch (err: any) {
+            clearTimeout(timer);
+            lastBatchErr = err;
+            if (attempt < 3) await new Promise((r) => setTimeout(r, attempt === 1 ? 500 : 1500));
+          }
+        }
+        if (!batchSucceeded) {
+          totalFailed += slice.length;
+          nextFailedPayloads.push(...slice);
+          for (const item of slice) {
+            allFailedRows.push({
+              rowNumber: item.rowNumber,
+              status: 'Batch Failed',
+              reason: lastBatchErr?.message || 'Network/server batch failure',
+              lead: item.lead,
+            });
+          }
+        }
+      }
+
+      setImportProgress(100);
+      setImportBatchStatus('Finalizing…');
+      setFailedBatchPayloads(nextFailedPayloads);
+      await store.refresh();
+      setReloadTick((t) => t + 1);
+
+      setImportReport({
+        total: totalRowCount,
+        imported: totalImported,
+        updated: totalUpdated,
+        duplicates: totalCrmDups + totalFileDups,
+        crmDuplicates: totalCrmDups,
+        fileDuplicates: totalFileDups,
+        invalid: totalInvalid,
+        needsReview: totalNeedsReview,
+        failed: totalFailed,
+        totalInDb: lastTotalInDb,
+        failedRows: allFailedRows,
+      });
+
+      if (totalFailed > 0) {
+        toast.warning(`Imported ${totalImported} lead(s), ${totalFailed} failed in batch`, {
+          description: 'Click "Retry Failed Batches" to safely resume without duplicating imported leads.',
+        });
+      } else {
+        toast.success(`Imported ${totalImported} lead(s)`, {
+          description: `${totalCrmDups + totalFileDups} duplicate · ${totalInvalid} invalid · 0 failed`,
+        });
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Bulk import failed';
+      setBulkError(msg);
+      toast.error(msg);
+    } finally {
+      setImporting(false);
+      setImportBatchStatus('');
+    }
+  };
 
   const isCaller = state.session?.role === 'Caller';
   const isAdminOrDev = state.session?.role === 'Admin' || state.session?.role === 'Developer';
@@ -1560,34 +1691,75 @@ export function LeadsView() {
           )}
 
           {importReport && (
-            <div className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 space-y-2 text-xs" data-testid="bulk-leads-report">
-              <p className="font-semibold text-[#1C2433]">
-                Import Reconciliation — {importReport.imported} imported
-                {importReport.updated > 0 ? `, ${importReport.updated} updated` : ''}
-                {(importReport.needsReview || 0) > 0 ? `, ${importReport.needsReview} missing phone` : ''},{' '}
-                {importReport.duplicates} duplicate ({importReport.crmDuplicates} CRM · {importReport.fileDuplicates} file),{' '}
-                {importReport.invalid} invalid, {importReport.failed} failed
-                {importReport.totalInDb !== undefined ? ` · Total in CRM: ${importReport.totalInDb}` : ''}
-              </p>
-              {importReport.failedRows.length > 0 && (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1.5 text-brand font-semibold hover:underline"
-                  onClick={() => {
-                    const csv = buildFailedReportCsv(importReport.failedRows);
-                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `bulk-lead-skipped-report-${todayIso}.csv`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download Failed / Skipped Report ({importReport.failedRows.length} rows)
-                </button>
+            <div
+              className={cn(
+                'p-3.5 rounded-xl border space-y-2.5 text-xs',
+                importReport.failed > 0
+                  ? 'bg-[#E7A23A]/10 border-[#E7A23A]/30'
+                  : 'bg-[#26A879]/10 border-[#26A879]/30'
               )}
+              data-testid="bulk-leads-report"
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="p-2 rounded-lg bg-white/80 border border-[#E1E5ED]">
+                  <p className="text-[10px] uppercase text-[#778196]">Detected</p>
+                  <p className="font-bold text-[#1C2433] tabular-nums">{importReport.total}</p>
+                </div>
+                <div className="p-2 rounded-lg bg-white/80 border border-[#E1E5ED]">
+                  <p className="text-[10px] uppercase text-[#778196]">Imported</p>
+                  <p className="font-bold text-[#26A879] tabular-nums">{importReport.imported}</p>
+                </div>
+                <div className="p-2 rounded-lg bg-white/80 border border-[#E1E5ED]">
+                  <p className="text-[10px] uppercase text-[#778196]">Duplicates (CRM/File)</p>
+                  <p className="font-bold text-[#E7A23A] tabular-nums">
+                    {importReport.duplicates} ({importReport.crmDuplicates}/{importReport.fileDuplicates})
+                  </p>
+                </div>
+                <div className="p-2 rounded-lg bg-white/80 border border-[#E1E5ED]">
+                  <p className="text-[10px] uppercase text-[#778196]">Rejected / Failed</p>
+                  <p className="font-bold text-[#E15B63] tabular-nums">
+                    {importReport.invalid} / {importReport.failed}
+                  </p>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#5B6478]">
+                Missing Phone (Needs Review): <strong>{importReport.needsReview || 0}</strong>
+                {importReport.updated > 0 ? ` · Updated: ${importReport.updated}` : ''}
+                {importReport.totalInDb !== undefined ? ` · Active Leads in CRM: ${importReport.totalInDb}` : ''}
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                {failedBatchPayloads.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={importing}
+                    onClick={() => runBulkImportBatches(failedBatchPayloads, importReport.total, true)}
+                    data-testid="bulk-leads-retry-btn"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Retry Failed Batches ({failedBatchPayloads.length} rows)
+                  </Button>
+                )}
+                {importReport.failedRows.length > 0 && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 text-brand font-semibold hover:underline"
+                    onClick={() => {
+                      const csv = buildFailedReportCsv(importReport.failedRows);
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `bulk-lead-skipped-report-${todayIso}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download Failed / Skipped Report ({importReport.failedRows.length} rows)
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1615,125 +1787,19 @@ export function LeadsView() {
                   toast.error('No valid rows detected in file or text');
                   return;
                 }
-
-                setImporting(true);
-                setImportProgress(5);
-                setImportBatchStatus('Preparing batches…');
-                setBulkError('');
-
-                const BATCH_SIZE = 200;
-                const totalBatches = Math.ceil(rowsToImport.length / BATCH_SIZE);
-                let totalImported = 0;
-                let totalUpdated = 0;
-                let totalCrmDups = 0;
-                let totalFileDups = 0;
-                let totalInvalid = 0;
-                let totalNeedsReview = 0;
-                let totalFailed = 0;
-                let lastTotalInDb: number | undefined;
-                const allFailedRows: Array<{ rowNumber: number; status: string; reason: string; lead: any }> = [];
-
-                try {
-                  for (let b = 0; b < totalBatches; b++) {
-                    const start = b * BATCH_SIZE;
-                    const slice = rowsToImport.slice(start, start + BATCH_SIZE);
-                    setImportBatchStatus(`Uploading batch ${b + 1} of ${totalBatches} (${start + slice.length}/${rowsToImport.length} rows)…`);
-                    setImportProgress(Math.round(((b + 0.5) / totalBatches) * 95));
-
-                    const mappedPayload = slice.map((rawRow, idx) => {
-                      const lead = mapRowWithMapping(rawRow, columnMapping, {
-                        defaultOwner: isCaller ? currentUser : bulkOwner,
-                        isCaller,
-                        todayIso,
-                      });
-                      if (bulkCategory) {
-                        lead.company = lead.company && lead.company !== 'Direct Lead' ? lead.company : bulkCategory;
-                        (lead as any).category = bulkCategory;
-                      }
-                      return { rowNumber: start + idx + 1, lead };
-                    });
-
-                    let batchSucceeded = false;
-                    let lastBatchErr: any = null;
-                    for (let attempt = 1; attempt <= 2 && !batchSucceeded; attempt++) {
-                      try {
-                        const res = await fetch('/api/crm/leads/bulk', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            rows: mappedPayload,
-                            defaultOwner: isCaller ? currentUser : bulkOwner,
-                            defaultCategory: bulkCategory,
-                            defaultOperationalCompany:
-                              bulkCategory === 'BrainNeti' || bulkCategory === 'StartAppGuru'
-                                ? bulkCategory
-                                : store.workspace && store.workspace !== 'ALL'
-                                  ? store.workspace
-                                  : '',
-                            duplicateMode,
-                          }),
-                        });
-                        const data = await res.json().catch(() => ({}));
-                        if (!res.ok) {
-                          throw new Error(data?.error || `Batch ${b + 1} failed (${res.status})`);
-                        }
-                        totalImported += data.imported || 0;
-                        totalUpdated += data.updated || 0;
-                        totalCrmDups += data.crmDuplicates || 0;
-                        totalFileDups += data.fileDuplicates || 0;
-                        totalInvalid += data.invalid || 0;
-                        totalNeedsReview += data.needsReview || 0;
-                        if (typeof data.totalInDb === 'number') lastTotalInDb = data.totalInDb;
-                        if (Array.isArray(data.failedRows)) allFailedRows.push(...data.failedRows);
-                        batchSucceeded = true;
-                      } catch (err: any) {
-                        lastBatchErr = err;
-                        if (attempt < 2) await new Promise((r) => setTimeout(r, 400));
-                      }
-                    }
-                    if (!batchSucceeded) {
-                      totalFailed += mappedPayload.length;
-                      for (const item of mappedPayload) {
-                        allFailedRows.push({
-                          rowNumber: item.rowNumber,
-                          status: 'Batch Failed',
-                          reason: lastBatchErr?.message || 'Network/server batch failure',
-                          lead: item.lead,
-                        });
-                      }
-                    }
+                const allMapped = rowsToImport.map((rawRow, idx) => {
+                  const lead = mapRowWithMapping(rawRow, columnMapping, {
+                    defaultOwner: isCaller ? currentUser : bulkOwner,
+                    isCaller,
+                    todayIso,
+                  });
+                  if (bulkCategory) {
+                    lead.company = lead.company && lead.company !== 'Direct Lead' ? lead.company : bulkCategory;
+                    (lead as any).category = bulkCategory;
                   }
-
-                  setImportProgress(100);
-                  setImportBatchStatus('Finalizing…');
-                  await store.refresh();
-                  setReloadTick((t) => t + 1);
-
-                  setImportReport({
-                    total: rowsToImport.length,
-                    imported: totalImported,
-                    updated: totalUpdated,
-                    duplicates: totalCrmDups + totalFileDups,
-                    crmDuplicates: totalCrmDups,
-                    fileDuplicates: totalFileDups,
-                    invalid: totalInvalid,
-                    needsReview: totalNeedsReview,
-                    failed: totalFailed,
-                    totalInDb: lastTotalInDb,
-                    failedRows: allFailedRows,
-                  });
-
-                  toast.success(`Imported ${totalImported} lead(s)`, {
-                    description: `${totalCrmDups + totalFileDups} duplicate · ${totalInvalid} invalid · ${totalFailed} failed`,
-                  });
-                } catch (err: any) {
-                  const msg = err?.message || 'Bulk import failed';
-                  setBulkError(msg);
-                  toast.error(msg);
-                } finally {
-                  setImporting(false);
-                  setImportBatchStatus('');
-                }
+                  return { rowNumber: idx + 1, lead };
+                });
+                await runBulkImportBatches(allMapped, rowsToImport.length, false);
               }}
             >
               <Upload className="w-4 h-4" />

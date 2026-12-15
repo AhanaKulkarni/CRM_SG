@@ -31,7 +31,8 @@ export async function POST(request: Request) {
     }
 
     const isCaller = user.role === 'Caller';
-    const existingLeads = (await dbRepo.get('leads')) || [];
+    const rawExistingLeads = (await dbRepo.get('leads')) || [];
+    const existingLeads = rawExistingLeads.filter((l: any) => !l.deletedAt);
     const crmIndex = new LeadDuplicateIndex(existingLeads);
     const batchIndex = new LeadDuplicateIndex([]);
     const acceptedBatch: any[] = [];
@@ -65,6 +66,12 @@ export async function POST(request: Request) {
         email: String(rawLead.email || '').trim(),
         phone: String(rawLead.phone || '').trim(),
         city: String(rawLead.city || '').trim(),
+        state: String(rawLead.state || '').trim(),
+        country: String(rawLead.country || 'India').trim() || 'India',
+        pincode: String(rawLead.pincode || '').trim(),
+        locality: String(rawLead.locality || '').trim(),
+        ...(rawLead.campaignName ? { campaignName: String(rawLead.campaignName).trim() } : {}),
+        ...(rawLead.campaignId ? { campaignId: String(rawLead.campaignId).trim() } : {}),
         source: String(rawLead.source || 'Website').trim() || 'Website',
         priority: String(rawLead.priority || 'Medium').trim() || 'Medium',
         value: Number(rawLead.value) || 0,
@@ -129,7 +136,7 @@ export async function POST(request: Request) {
     }
 
     const createdItems = acceptedBatch.length > 0 ? await dbRepo.insertMany('leads', acceptedBatch) : [];
-    const totalInDb = ((await dbRepo.get('leads')) || []).length;
+    const totalInDb = ((await dbRepo.get('leads')) || []).filter((l: any) => !l.deletedAt).length;
 
     if (createdItems.length > 0 || updated > 0) {
       await dbRepo.insert('activityLogs', {
