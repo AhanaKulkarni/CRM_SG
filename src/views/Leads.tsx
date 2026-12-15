@@ -950,38 +950,26 @@ export function LeadsView() {
               defaults={LDEF}
               searchKeys={['name', 'company', 'email', 'phone', 'owner']}
               onRowClick={(l: any) => router.push(`/app/leads/${l.id}`)}
-              rowActions={(l: any) => (
-                <div className="flex items-center gap-1">
-                  {l.phone && !(l.dnc || l.status === 'Do Not Call') ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        call.startCall({
-                          phone: l.phone,
-                          contactName: l.name,
-                          company: l.company,
-                          leadId: l.id,
-                        })
-                      }
-                      className="p-1.5 rounded-lg text-[#26A879] hover:bg-[#26A879]/10 transition-colors"
-                      title={`Call ${l.name}`}
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                    </button>
-                  ) : null}
-                  {isAdminOrDev && (
-                    <button
-                      type="button"
-                      onClick={() => setRowDeleteTarget(l)}
-                      data-testid={`lead-row-delete-${l.id}`}
-                      className="p-1.5 rounded-lg text-[#778196] hover:text-[#E15B63] hover:bg-[#E15B63]/10 transition-colors"
-                      title="Move lead to Trash"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              )}
+              canDelete={isAdminOrDev}
+              rowActions={(l: any) =>
+                l.phone && !(l.dnc || l.status === 'Do Not Call') ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      call.startCall({
+                        phone: l.phone,
+                        contactName: l.name,
+                        company: l.company,
+                        leadId: l.id,
+                      })
+                    }
+                    className="p-1.5 rounded-lg text-[#26A879] hover:bg-[#26A879]/10 mr-1 transition-colors"
+                    title={`Call ${l.name}`}
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                  </button>
+                ) : null
+              }
               filters={[
                 {
                   key: 'operationalCompany',

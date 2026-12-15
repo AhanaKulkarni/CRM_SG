@@ -551,6 +551,7 @@ export function CrudTable({
   onClearFilters,
   hasActiveFilters: hasActiveFiltersProp,
   canAdd = true,
+  canDelete = true,
   entity = 'Record',
   testid = 'crud',
   selectable = false,
@@ -851,7 +852,7 @@ export function CrudTable({
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      {fields && (
+                      {fields && canDelete && (
                         <button
                           data-testid={`${testid}-delete-${r.id}`}
                           onClick={() => setDel(r)}
