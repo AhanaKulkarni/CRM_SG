@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Plus, Pencil, Trash2, Inbox, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, X } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, Inbox, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, X, User } from 'lucide-react';
 import { useStore } from '@/lib/store';
 
 export const cn = (...a: any[]) => a.filter(Boolean).join(' ');
@@ -182,11 +182,24 @@ export function Badge({ children, tone, className }: any) {
 
 const COLORS = ['#1D4ED8', '#0EA5E9', '#26A879', '#E7A23A', '#0EA5E9', '#EC4899', '#14B8A6', '#E15B63'];
 
-export function Avatar({ name = '?', size = 32, color }: any) {
+export function Avatar({ name = '', size = 32, color }: any) {
+  const cleanName = String(name || '').trim();
+  const isMissingName = !cleanName || cleanName === '?' || cleanName.toLowerCase() === 'name not provided';
+  if (isMissingName) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#E2E8F0] text-[#64748B] select-none"
+        style={{ width: size, height: size }}
+        title="Name not provided"
+      >
+        <User style={{ width: Math.max(12, size * 0.48), height: Math.max(12, size * 0.48) }} />
+      </span>
+    );
+  }
   const c =
     color ||
-    COLORS[[...String(name || '?')].reduce((a, ch) => a + ch.charCodeAt(0), 0) % COLORS.length];
-  const ini = String(name || '?')
+    COLORS[[...cleanName].reduce((a, ch) => a + ch.charCodeAt(0), 0) % COLORS.length];
+  const ini = cleanName
     .split(' ')
     .filter(Boolean)
     .map((w) => w[0])

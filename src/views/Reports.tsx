@@ -16,7 +16,7 @@ import {
   Legend,
 } from 'recharts';
 import { Download, BarChart3, TrendingUp, Users, Megaphone, UserPlus } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, matchesWorkspaceScope } from '@/lib/store';
 import {
   Card,
   CardHead,
@@ -39,7 +39,27 @@ const dayOffset = (n: number) => {
 };
 
 export default function ReportsView() {
-  const { state } = useStore();
+  const { state, workspace } = useStore();
+  const activeWorkspace = workspace || 'ALL';
+  const employees = state.employees || [];
+  const scopedEmployees = activeWorkspace === 'ALL'
+    ? employees
+    : employees.filter((e: any) => matchesWorkspaceScope(e, activeWorkspace, employees));
+  const scopedLeads = (state.leads || []).filter((l: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(l, activeWorkspace, employees)
+  );
+  const scopedCalls = (state.calls || []).filter((c: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(c, activeWorkspace, employees)
+  );
+  const scopedCustomers = (state.customers || []).filter((c: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(c, activeWorkspace, employees)
+  );
+  const scopedTasks = (state.tasks || []).filter((t: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(t, activeWorkspace, employees)
+  );
+  const scopedCampaigns = (state.campaigns || []).filter((c: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(c, activeWorkspace, employees)
+  );
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
 
@@ -58,14 +78,14 @@ export default function ReportsView() {
 
   const callerOptions = useMemo(() => {
     const list = new Set<string>();
-    (state.employees || []).forEach((e: any) => {
+    scopedEmployees.forEach((e: any) => {
       if (e.name) list.add(e.name);
     });
-    (state.calls || []).forEach((c: any) => {
+    scopedCalls.forEach((c: any) => {
       if (c.agent) list.add(c.agent);
     });
     return Array.from(list);
-  }, [state.employees, state.calls]);
+  }, [scopedEmployees, scopedCalls]);
 
   // Generate dynamic monthly aggregations from state if records exist, or calculated intervals
   const months = useMemo(() => {
@@ -96,7 +116,7 @@ export default function ReportsView() {
       );
 
       // Leads created in this month
-      const monthLeads = (state.leads || []).filter(
+      const monthLeads = scopedLeads.filter(
         (l: any) =>
           (l.created || l.createdAt || '').startsWith(yearMonth) &&
           filterByCaller(l.owner)
@@ -104,7 +124,7 @@ export default function ReportsView() {
       const wonLeads = monthLeads.filter((l: any) => ['Won', 'Converted'].includes(l.status));
 
       // Calls in this month
-      const monthCalls = (state.calls || []).filter(
+      const monthCalls = scopedCalls.filter(
         (c: any) => (c.date || '').startsWith(yearMonth) && filterByCaller(c.agent)
       );
       const connectedCalls = monthCalls.filter((c: any) =>
@@ -112,7 +132,7 @@ export default function ReportsView() {
       );
 
       // Customers created in this month
-      const monthCustomers = (state.customers || []).filter(
+      const monthCustomers = scopedCustomers.filter(
         (c: any) => (c.created || c.createdAt || '').startsWith(yearMonth) && filterByCaller(c.owner)
       );
 
@@ -130,9 +150,9 @@ export default function ReportsView() {
     });
 
     const hasAnyInvoices = (state.invoices || []).length > 0;
-    const hasAnyLeads = (state.leads || []).length > 0;
-    const hasAnyCustomers = (state.customers || []).length > 0;
-    const hasAnyCalls = (state.calls || []).length > 0;
+    const hasAnyLeads = scopedLeads.length > 0;
+    const hasAnyCustomers = scopedCustomers.length > 0;
+    const hasAnyCalls = scopedCalls.length > 0;
 
     return monthBuckets.map((b) => {
       if (hasAnyInvoices || hasAnyLeads || hasAnyCustomers || hasAnyCalls) {
@@ -166,7 +186,7 @@ export default function ReportsView() {
   const telecallingRows = useMemo(() => {
     const list = caller ? [caller] : callerOptions;
     return list.map((agent) => {
-      const agentCalls = (state.calls || []).filter((c: any) => c.agent === agent);
+      const agentCalls = scopedCalls.filter((c: any) => c.agent === agent);
       const connected = agentCalls.filter((c: any) =>
         c.technicalResult === 'Answered/Connected' || (!c.technicalResult && c.disposition !== 'No Answer')
       );
@@ -178,7 +198,7 @@ export default function ReportsView() {
       const dnc = agentCalls.filter((c: any) => c.disposition === 'Do Not Call').length;
       const totalSec = agentCalls.reduce((s: number, c: any) => s + (Number(c.duration) || 0), 0);
 
-      const agentLeads = (state.leads || []).filter((l: any) => l.owner === agent);
+      const agentLeads = scopedLeads.filter((l: any) => l.owner === agent);
 
       return {
         name: agent,
@@ -193,14 +213,14 @@ export default function ReportsView() {
         AssignedLeads: agentLeads.length,
       };
     });
-  }, [caller, callerOptions, state.calls, state.leads]);
+  }, [caller, callerOptions, scopedCalls, scopedLeads]);
 
   const prod = useMemo(() => {
-    return (state.employees || []).map((e: any) => {
-      const tasksDone = (state.tasks || []).filter(
+    return scopedEmployees.map((e: any) => {
+      const tasksDone = scopedTasks.filter(
         (t: any) => (t.assignee === e.name || t.owner === e.name) && t.status === 'Done'
       ).length;
-      const callsCount = (state.calls || []).filter(
+      const callsCount = scopedCalls.filter(
         (c: any) => c.agent === e.name || c.agentId === e.id
       ).length;
       return {
@@ -210,10 +230,10 @@ export default function ReportsView() {
         Score: Number(e.score) || 85,
       };
     });
-  }, [state.employees, state.tasks, state.calls]);
+  }, [scopedEmployees, scopedTasks, scopedCalls]);
 
   const camp = useMemo(() => {
-    return (state.campaigns || []).map((c: any) => ({
+    return scopedCampaigns.map((c: any) => ({
       name: c.name || 'Campaign',
       Leads: Number(c.leads) || 0,
       Conversions: Number(c.conversions) || 0,

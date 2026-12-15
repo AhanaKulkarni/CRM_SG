@@ -6,7 +6,7 @@ import { useRouter, useParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 import { ArrowLeft, Mail, Phone, MapPin, Plus, Eye } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, matchesWorkspaceScope } from '@/lib/store';
 import { useCall } from '@/components/CallContext';
 import { FIELDS } from '@/lib/fields';
 import {
@@ -39,7 +39,11 @@ export function CustomersView() {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
 
-  const customers = state.customers || [];
+  const activeWorkspace = store.workspace || 'ALL';
+  const employees = state.employees || [];
+  const customers = (state.customers || []).filter((c: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(c, activeWorkspace, employees)
+  );
   const activeCount = customers.filter((c: any) => c.status === 'Active').length;
   const avgLtv =
     customers.length > 0

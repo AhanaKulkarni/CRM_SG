@@ -30,7 +30,7 @@ import {
   FileDown,
   RefreshCw,
 } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, matchesWorkspaceScope } from '@/lib/store';
 import { useCall, fmtCallDuration } from '@/components/CallContext';
 import {
   computeCallMetrics,
@@ -466,6 +466,11 @@ export function TelecallingView() {
 
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
+  const activeWorkspace = store.workspace || 'ALL';
+  const employees = state.employees || [];
+  const workspaceEmployees = activeWorkspace === 'ALL'
+    ? employees
+    : employees.filter((e: any) => matchesWorkspaceScope(e, activeWorkspace, employees));
 
   const istToday = toIstDateKey(new Date());
   const allCalls = deduplicateCalls([...(state.calls || [])]).sort((a: any, b: any) => {
@@ -475,14 +480,20 @@ export function TelecallingView() {
   });
   const roleScopedCalls = isCaller
     ? allCalls.filter((c: any) => c.employeeId === state.session?.id || c.agent === currentUser)
-    : allCalls;
+    : activeWorkspace === 'ALL'
+      ? allCalls
+      : allCalls.filter((c: any) => matchesWorkspaceScope(c, activeWorkspace, employees));
   const calls =
     datePreset === 'all'
       ? roleScopedCalls
       : filterCallsByDateBounds(roleScopedCalls, resolveDateFilterBounds(datePreset, customStart, customEnd));
 
   const rawLeads = state.leads || [];
-  const leads = isCaller ? rawLeads.filter((l: any) => l.owner === currentUser) : rawLeads;
+  const leads = isCaller
+    ? rawLeads.filter((l: any) => l.owner === currentUser)
+    : activeWorkspace === 'ALL'
+      ? rawLeads
+      : rawLeads.filter((l: any) => matchesWorkspaceScope(l, activeWorkspace, employees));
 
   const metrics = computeCallMetrics(calls);
   const callsToday = metrics.callsToday;
@@ -498,7 +509,7 @@ export function TelecallingView() {
 
   const callerAnalytics = computeCallerWiseAnalytics(
     calls,
-    isCaller ? [currentUser || 'Caller'] : (state.employees || []).map((e: any) => e.name).filter(Boolean)
+    isCaller ? [currentUser || 'Caller'] : workspaceEmployees.map((e: any) => e.name).filter(Boolean)
   );
 
   const agents = [...new Set(calls.map((c: any) => c.agent).filter(Boolean))].map((a: any) => {

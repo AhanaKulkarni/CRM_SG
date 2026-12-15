@@ -15,7 +15,7 @@ import {
   Legend,
 } from 'recharts';
 import { Megaphone, IndianRupee, Target, TrendingUp } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, matchesWorkspaceScope } from '@/lib/store';
 import { FIELDS } from '@/lib/fields';
 import {
   Card,
@@ -36,9 +36,15 @@ const todayIso = new Date().toISOString().slice(0, 10);
 const future30Days = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
 
 export default function MarketingView() {
-  const { state } = useStore();
-  const campaigns = state.campaigns || [];
-  const leads = state.leads || [];
+  const { state, workspace } = useStore();
+  const employees = state.employees || [];
+  const activeWorkspace = workspace || 'ALL';
+  const campaigns = (state.campaigns || []).filter((c: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(c, activeWorkspace, employees)
+  );
+  const leads = (state.leads || []).filter((l: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(l, activeWorkspace, employees)
+  );
 
   const spend = campaigns.reduce((a: number, x: any) => a + Number(x.spend || 0), 0);
   const rev = campaigns.reduce((a: number, x: any) => a + Number(x.revenue || 0), 0);
@@ -175,7 +181,7 @@ export default function MarketingView() {
         title="Campaigns"
         fields={FIELDS.campaigns()}
         defaults={{
-          operationalCompany: 'BrainNeti',
+          operationalCompany: activeWorkspace !== 'ALL' ? activeWorkspace : 'BrainNeti',
           leadSource: 'Website',
           channel: 'Website',
           status: 'Active',

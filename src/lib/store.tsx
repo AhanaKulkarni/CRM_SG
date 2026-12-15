@@ -3,6 +3,35 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { MotionConfig } from 'framer-motion';
 
+export type WorkspaceScope = 'ALL' | 'BrainNeti' | 'StartAppGuru';
+
+export function normalizeCompanyScope(val?: string | null): 'BrainNeti' | 'StartAppGuru' | null {
+  const s = String(val || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (!s) return null;
+  if (s === 'brainneti' || s.includes('brainneti')) return 'BrainNeti';
+  if (s === 'startappguru' || s.includes('startappguru')) return 'StartAppGuru';
+  return null;
+}
+
+export function matchesWorkspaceScope(
+  record: any,
+  workspace: WorkspaceScope,
+  team?: Array<{ id?: string; operationalCompany?: string | null }>
+): boolean {
+  if (workspace === 'ALL') return true;
+  const op = normalizeCompanyScope(record?.operationalCompany);
+  if (op) return op === workspace;
+  const comp = normalizeCompanyScope(record?.company) || normalizeCompanyScope(record?.category);
+  if (comp) return comp === workspace;
+  const ownerId = record?.assignedTo || record?.owner || record?.callerId || record?.employeeId;
+  if (ownerId && Array.isArray(team)) {
+    const member = team.find((m) => m.id === ownerId);
+    const memberOp = normalizeCompanyScope(member?.operationalCompany);
+    if (memberOp) return memberOp === workspace;
+  }
+  return workspace === 'StartAppGuru';
+}
+
 const Ctx = createContext<any>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
@@ -64,7 +93,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [loading, setLoading] = useState(true);
+  const [workspace, setWorkspaceState] = useState<WorkspaceScope>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('aetherx_workspace');
+      if (saved === 'BrainNeti' || saved === 'StartAppGuru' || saved === 'ALL') return saved;
+    }
+    return 'ALL';
+  });
   const inFlightRef = React.useRef(false);
+
+  const isCallerSession = state.session?.role === 'Caller';
+  const callerCompanyScope = normalizeCompanyScope(state.session?.operationalCompany);
+  const effectiveWorkspace: WorkspaceScope = isCallerSession && callerCompanyScope ? callerCompanyScope : workspace;
+
+  useEffect(() => {
+    if (isCallerSession && callerCompanyScope) {
+      setWorkspaceState(callerCompanyScope);
+    }
+  }, [isCallerSession, callerCompanyScope]);
+
+  const setWorkspace = (next: WorkspaceScope) => {
+    if (isCallerSession && callerCompanyScope) return;
+    setWorkspaceState(next);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('aetherx_workspace', next);
+    }
+  };
 
   const fetchCrmData = async () => {
     if (inFlightRef.current) return;
@@ -312,6 +366,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return {
       state,
       loading,
+      workspace: effectiveWorkspace,
+      setWorkspace,
       add,
       update,
       remove,
@@ -322,7 +378,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       logout,
       refresh: fetchCrmData,
     };
-  }, [state, loading]);
+  }, [state, loading, effectiveWorkspace]);
 
   return (
     <MotionConfig reducedMotion="user">

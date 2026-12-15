@@ -38,8 +38,9 @@ import {
   MoreHorizontal,
   LifeBuoy,
   CreditCard,
+  Lock,
 } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, type WorkspaceScope } from '@/lib/store';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { FIELDS } from '@/lib/fields';
 import { Avatar, FormModal, Modal, ago, cn, Button } from './kit';
@@ -154,12 +155,21 @@ function Sidebar({
   collapsed: boolean;
   onToggleCollapse: () => void;
 }) {
-  const { state } = useStore();
+  const { state, workspace } = useStore();
   const pathname = usePathname();
   const role = state.session?.role || 'Caller';
   const isDev = role === 'Developer';
   const isAdmin = role === 'Admin' || isDev;
   const nav = isAdmin ? NAV_ADMIN : NAV_CALLER;
+  const sidebarBrand = useMemo(() => {
+    if (workspace === 'BrainNeti') {
+      return { ...(state.brand || {}), name: 'BrainNeti CRM', short: 'BrainNeti' };
+    }
+    if (workspace === 'StartAppGuru') {
+      return { ...(state.brand || {}), name: 'StartAppGuru CRM', short: 'StartAppGuru' };
+    }
+    return state.brand;
+  }, [state.brand, workspace]);
 
   return (
     <>
@@ -185,7 +195,7 @@ function Sidebar({
         )}
       >
         <div className="h-16 flex items-center justify-between px-4 border-b border-white/[0.07] shrink-0">
-          <BrandMark brand={state.brand} light size={32} collapsed={collapsed && !open} />
+          <BrandMark brand={sidebarBrand} light size={32} collapsed={collapsed && !open} />
           <button
             type="button"
             className="lg:hidden text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
@@ -429,17 +439,23 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
 
   const unread = (state.notifications || []).filter((n: any) => !n.read).length;
   const me = state.session || { name: store.loading ? 'Loading…' : 'Guest', email: '', role: '' };
+  const isCaller = me.role === 'Caller';
+  const workspace: WorkspaceScope = store.workspace || 'ALL';
 
-  const switchOrg = (o: any) => {
-    store.set('brand', (b: any) => ({
-      ...b,
-      name: o.name,
-      short: o.name.split(' ')[0],
-      primary: o.primaryColor || o.primary,
-      secondary: o.secondaryColor || o.secondary,
-      logo: o.logo || b.logo || '/logo.png',
-    }));
-    toast.success(`Switched to ${o.name}`, { description: 'Branding applied across the workspace' });
+  const WORKSPACE_OPTIONS: Array<{ id: WorkspaceScope; name: string; subtitle: string; color: string; short: string }> = [
+    { id: 'ALL', name: 'All Companies', subtitle: 'Combined BrainNeti & StartAppGuru', color: '#334155', short: 'A' },
+    { id: 'BrainNeti', name: 'BrainNeti', subtitle: 'BrainNeti Workspace · 2 Callers', color: '#0F766E', short: 'B' },
+    { id: 'StartAppGuru', name: 'StartAppGuru', subtitle: 'StartAppGuru Workspace · 1 Caller', color: '#1D4ED8', short: 'S' },
+  ];
+  const currentWorkspaceMeta = WORKSPACE_OPTIONS.find((w) => w.id === workspace) || WORKSPACE_OPTIONS[0];
+
+  const handleWorkspaceSwitch = (next: WorkspaceScope) => {
+    if (isCaller) return;
+    store.setWorkspace?.(next);
+    const meta = WORKSPACE_OPTIONS.find((w) => w.id === next);
+    toast.success(`Switched to ${meta?.name || next}`, {
+      description: next === 'ALL' ? 'Showing combined data across BrainNeti & StartAppGuru' : `Workspace scoped to ${meta?.name} operations`,
+    });
   };
 
   const handleLogout = async () => {
@@ -468,46 +484,64 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
         <Menu className="w-5 h-5" />
       </button>
 
-      <Dropdown
-        testid="workspace-switcher"
-        align="left"
-        width="w-72"
-        trigger={
-          <button
-            type="button"
-            className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl neu-btn text-sm font-medium text-[#1C2433] max-w-[200px]"
-          >
-            <Building2 className="w-4 h-4 text-brand shrink-0" />
-            <span className="truncate">{state.brand?.name || 'AetherX'}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-[#778196] shrink-0" />
-          </button>
-        }
-      >
-        <p className="px-4 pt-3 pb-1.5 text-[10px] uppercase tracking-wider font-semibold text-[#778196]">Workspaces</p>
-        {(state.orgs || []).map((o: any) => (
-          <button
-            key={o.id}
-            data-close
-            data-testid={`workspace-${o.id}`}
-            onClick={() => switchOrg(o)}
-            className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/80 text-left transition-colors"
-          >
-            <span
-              className="w-7 h-7 rounded-lg text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
-              style={{ background: o.primaryColor || o.primary || '#1D4ED8' }}
+      {isCaller ? (
+        <div
+          data-testid="workspace-locked-badge"
+          className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl bg-white/80 border border-[#E1E5ED] text-sm font-semibold text-[#1C2433] shrink-0"
+          title={`Locked to ${currentWorkspaceMeta.name} workspace`}
+        >
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0"
+            style={{ background: currentWorkspaceMeta.color }}
+          />
+          <span className="truncate">{currentWorkspaceMeta.name}</span>
+          <Lock className="w-3.5 h-3.5 text-[#778196] shrink-0" />
+        </div>
+      ) : (
+        <Dropdown
+          testid="workspace-switcher"
+          align="left"
+          width="w-72"
+          trigger={
+            <button
+              type="button"
+              className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl neu-btn text-sm font-semibold text-[#1C2433] max-w-[220px]"
             >
-              {o.name[0]}
-            </span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-sm font-medium truncate text-[#1C2433]">{o.name}</span>
-              <span className="block text-xs text-[#778196]">
-                {o.plan} · {o.users || 4} users
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ background: currentWorkspaceMeta.color }}
+              />
+              <span className="truncate">{currentWorkspaceMeta.name}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-[#778196] shrink-0" />
+            </button>
+          }
+        >
+          <p className="px-4 pt-3 pb-1.5 text-[10px] uppercase tracking-wider font-semibold text-[#778196]">
+            Company Workspaces
+          </p>
+          {WORKSPACE_OPTIONS.map((w) => (
+            <button
+              key={w.id}
+              data-close
+              data-testid={`workspace-${w.id}`}
+              onClick={() => handleWorkspaceSwitch(w.id)}
+              className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/80 text-left transition-colors"
+            >
+              <span
+                className="w-7 h-7 rounded-lg text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-sm"
+                style={{ background: w.color }}
+              >
+                {w.short}
               </span>
-            </span>
-            {state.brand?.name === o.name && <Check className="w-4 h-4 text-brand" />}
-          </button>
-        ))}
-      </Dropdown>
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-medium truncate text-[#1C2433]">{w.name}</span>
+                <span className="block text-xs text-[#778196]">{w.subtitle}</span>
+              </span>
+              {workspace === w.id && <Check className="w-4 h-4 text-brand shrink-0" />}
+            </button>
+          ))}
+        </Dropdown>
+      )}
 
       <GlobalSearch />
 

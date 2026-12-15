@@ -114,9 +114,18 @@ export async function GET(request: Request) {
 
     const filtered = permitted.filter((l: any) => {
       if (company) {
+        const op = String(l.operationalCompany || '').trim().toLowerCase();
         if (company === 'Needs Review') {
-          if (String(l.operationalCompany || '').trim()) return false;
-        } else if (String(l.operationalCompany || '').trim().toLowerCase() !== company.toLowerCase()) {
+          if (op) return false;
+        } else if (company.toLowerCase() === 'startappguru') {
+          if (op === 'brainneti') return false;
+          if (!op) {
+            const cat = String(l.category || l.company || '').trim().toLowerCase();
+            if (cat === 'brainneti' || cat.includes('brainneti')) return false;
+          } else if (op !== 'startappguru') {
+            return false;
+          }
+        } else if (op !== company.toLowerCase()) {
           return false;
         }
       }

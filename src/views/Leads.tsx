@@ -189,7 +189,9 @@ export function LeadsView() {
   });
   const [leadSearch, setLeadSearch] = useState<string>(() => searchParams.get('search') || '');
   const [leadFilters, setLeadFilters] = useState<Record<string, string>>(() => ({
-    operationalCompany: searchParams.get('company') || '',
+    operationalCompany:
+      searchParams.get('company') ||
+      (store.workspace && store.workspace !== 'ALL' ? store.workspace : ''),
     campaignName: searchParams.get('campaign') || '',
     city: searchParams.get('location') || '',
     category: searchParams.get('category') || '',
@@ -199,6 +201,15 @@ export function LeadsView() {
     owner: searchParams.get('owner') || '',
     assignedState: searchParams.get('assignedState') || '',
   }));
+  const prevWorkspaceRef = React.useRef(store.workspace);
+  useEffect(() => {
+    if (prevWorkspaceRef.current !== store.workspace) {
+      prevWorkspaceRef.current = store.workspace;
+      const nextComp = store.workspace && store.workspace !== 'ALL' ? store.workspace : '';
+      setLeadFilters((f) => ({ ...f, operationalCompany: nextComp }));
+      setLeadPage(1);
+    }
+  }, [store.workspace]);
   const [dateFrom, setDateFrom] = useState<string>(() => searchParams.get('dateFrom') || '');
   const [dateTo, setDateTo] = useState<string>(() => searchParams.get('dateTo') || '');
   const [serverItems, setServerItems] = useState<any[] | null>(null);
@@ -560,23 +571,82 @@ export function LeadsView() {
   const cols = [
     {
       key: 'name',
-      label: 'Lead',
-      render: (l: any) => (
-        <div className="flex items-center gap-3">
-          <Avatar name={l.name} size={30} />
-          <div>
-            <div className="flex items-center gap-1.5">
-              <p className="font-medium text-[#1C2433]">{l.name}</p>
-              {(l.dnc || l.status === 'Do Not Call') && (
-                <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold">DNC</span>
-              )}
+      label: 'Lead / Contact',
+      render: (l: any) => {
+        const rawName = String(l.name || '').trim();
+        const isCompanyAsName =
+          !rawName ||
+          rawName === '?' ||
+          rawName.toLowerCase() === 'brainneti' ||
+          rawName.toLowerCase() === 'brain neti' ||
+          rawName.toLowerCase() === 'startappguru';
+        const displayName = isCompanyAsName ? '' : rawName;
+        const businessName = l.operationalCompany || l.company || 'Direct Lead';
+        return (
+          <div className="flex items-center gap-3 min-w-[180px]">
+            <Avatar name={displayName} size={30} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                {displayName ? (
+                  <p className="font-medium text-[#1C2433] truncate">{displayName}</p>
+                ) : (
+                  <p className="text-xs italic text-[#778196]">Name not provided</p>
+                )}
+                {(l.dnc || l.status === 'Do Not Call') && (
+                  <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold">DNC</span>
+                )}
+              </div>
+              <p className="text-[11px] text-[#778196] truncate">{businessName}</p>
             </div>
-            <p className="text-xs text-[#778196]">{l.company}</p>
           </div>
-        </div>
+        );
+      },
+    },
+    {
+      key: 'company',
+      label: 'Company',
+      render: (l: any) => (
+        <span className="text-xs font-medium text-[#1C2433]">
+          {l.operationalCompany || l.company || 'Direct Lead'}
+        </span>
       ),
     },
-    { key: 'source', label: 'Source' },
+    {
+      key: 'phone',
+      label: 'Phone',
+      render: (l: any) => <span className="tabular-nums text-xs text-[#1C2433]">{l.phone || '—'}</span>,
+    },
+    {
+      key: 'email',
+      label: 'Email',
+      render: (l: any) => (
+        <span className="text-xs text-[#5B6478] truncate block max-w-[170px]" title={l.email || ''}>
+          {l.email || '—'}
+        </span>
+      ),
+    },
+    {
+      key: 'location',
+      label: 'Location',
+      render: (l: any) => {
+        const loc = [l.city, l.state, l.country].filter((v) => v && String(v).trim()).join(', ');
+        return <span className="text-xs text-[#5B6478]">{loc || '—'}</span>;
+      },
+    },
+    {
+      key: 'campaignName',
+      label: 'Campaign',
+      render: (l: any) => <span className="text-xs text-[#5B6478]">{l.campaignName || '—'}</span>,
+    },
+    {
+      key: 'owner',
+      label: 'Assigned Caller',
+      render: (l: any) => (
+        <span className={l.owner ? 'text-xs font-medium text-[#1C2433]' : 'text-xs text-[#778196]'}>
+          {l.owner || 'Unassigned'}
+        </span>
+      ),
+    },
     {
       key: 'status',
       label: 'Stage',
@@ -593,7 +663,6 @@ export function LeadsView() {
       ),
     },
     { key: 'priority', label: 'Priority', render: (l: any) => <Badge>{l.priority}</Badge> },
-    { key: 'owner', label: 'Assigned to' },
     {
       key: 'callCount',
       label: 'Calls',
@@ -608,8 +677,24 @@ export function LeadsView() {
         return <span className="tabular-nums text-xs font-semibold text-[#1C2433]">{count}</span>;
       },
     },
-    { key: 'value', label: 'Value', render: (l: any) => <span className="tabular-nums font-medium">{Number(l.value) > 0 ? inr(l.value) : '—'}</span> },
-    { key: 'created', label: 'Created', render: (l: any) => fmtDate(l.created) },
+    {
+      key: 'lastActivity',
+      label: 'Last Activity',
+      render: (l: any) => (
+        <span className="text-xs text-[#5B6478] tabular-nums">
+          {fmtDate(l.lastUpdatedAt || l.lastCalled || l.created)}
+        </span>
+      ),
+    },
+    {
+      key: 'nextFollowUp',
+      label: 'Next Follow-up',
+      render: (l: any) => (
+        <span className="text-xs text-[#5B6478] tabular-nums">
+          {l.nextFollowUp ? fmtDate(l.nextFollowUp) : '—'}
+        </span>
+      ),
+    },
   ];
 
   const handleAddLead = (v: any) => {
@@ -1473,7 +1558,9 @@ export function LeadsView() {
                             defaultOperationalCompany:
                               bulkCategory === 'BrainNeti' || bulkCategory === 'StartAppGuru'
                                 ? bulkCategory
-                                : '',
+                                : store.workspace && store.workspace !== 'ALL'
+                                  ? store.workspace
+                                  : '',
                             duplicateMode,
                           }),
                         });

@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Plus, Trash2, Pin, Bell, Zap, Check, Search, Pencil } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, matchesWorkspaceScope } from '@/lib/store';
 import { FIELDS, TASK_STATUS, PRIORITIES } from '@/lib/fields';
 import {
   Card,
@@ -119,10 +119,16 @@ function TodoList({ scope }: { scope: string }) {
 }
 
 function Planner() {
-  const { state } = useStore();
-  const evs = (state.events || []).filter((e: any) => e.date === todayIso);
+  const { state, workspace } = useStore();
+  const activeWorkspace = workspace || 'ALL';
+  const employees = state.employees || [];
+  const evs = (state.events || []).filter((e: any) =>
+    e.date === todayIso && (activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(e, activeWorkspace, employees))
+  );
   const tasks = (state.tasks || []).filter(
-    (t: any) => t.due === todayIso || (t.due < todayIso && !['Completed', 'Done', 'Cancelled'].includes(t.status))
+    (t: any) =>
+      (t.due === todayIso || (t.due < todayIso && !['Completed', 'Done', 'Cancelled'].includes(t.status))) &&
+      (activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(t, activeWorkspace, employees))
   );
   const slots = Array.from({ length: 10 }, (_, i) => `${String(9 + i).padStart(2, '0')}:00`);
 
@@ -196,9 +202,14 @@ export function TasksView() {
   const isCaller = state.session?.role === 'Caller';
   const currentUser = state.session?.name;
 
+  const activeWorkspace = store.workspace || 'ALL';
+  const employees = state.employees || [];
+  const rawTasks = (state.tasks || []).filter((t: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(t, activeWorkspace, employees)
+  );
   const tasks = isCaller
-    ? (state.tasks || []).filter((t: any) => t.assignee === currentUser || !t.assignee)
-    : state.tasks || [];
+    ? rawTasks.filter((t: any) => t.assignee === currentUser || !t.assignee)
+    : rawTasks;
   const items = tasks.filter((t: any) => !emp || t.assignee === emp);
   const done = tasks.filter((t: any) => ['Completed', 'Done'].includes(t.status)).length;
   const inProgress = tasks.filter((t: any) => t.status === 'In Progress').length;
@@ -406,7 +417,11 @@ export function RemindersView() {
     meeting: false,
   });
 
-  const reminders = state.reminders || [];
+  const activeWorkspace = store.workspace || 'ALL';
+  const employees = state.employees || [];
+  const reminders = (state.reminders || []).filter((r: any) =>
+    activeWorkspace === 'ALL' ? true : matchesWorkspaceScope(r, activeWorkspace, employees)
+  );
   const overdueReminders = reminders.filter((r: any) => !r.done && r.due && r.due < todayIso);
   const upcomingReminders = reminders.filter((r: any) => !r.done && (!r.due || r.due >= todayIso));
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
@@ -34,7 +34,7 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { useStore } from '@/lib/store';
+import { useStore, matchesWorkspaceScope } from '@/lib/store';
 import {
   computeCallMetrics,
   computeCallerWiseAnalytics,
@@ -81,7 +81,14 @@ export default function OverviewView() {
   const store = useStore();
   const { state } = store;
   const [range, setRange] = useState('12M');
-  const [companyFilter, setCompanyFilter] = useState<'ALL' | 'BrainNeti' | 'StartAppGuru' | 'UNMAPPED'>('ALL');
+  const [companyFilter, setCompanyFilter] = useState<'ALL' | 'BrainNeti' | 'StartAppGuru' | 'UNMAPPED'>(() =>
+    store.workspace === 'BrainNeti' || store.workspace === 'StartAppGuru' ? store.workspace : 'ALL'
+  );
+  useEffect(() => {
+    if (store.workspace && (store.workspace === 'ALL' || store.workspace === 'BrainNeti' || store.workspace === 'StartAppGuru')) {
+      setCompanyFilter(store.workspace);
+    }
+  }, [store.workspace]);
   const [selectedCaller, setSelectedCaller] = useState<string>('ALL');
   const [callDatePreset, setCallDatePreset] = useState<DateFilterPreset>('today');
   const [callCustomStart, setCallCustomStart] = useState<string>(() => toIstDateKey(new Date()));
@@ -134,12 +141,8 @@ export default function OverviewView() {
     if (isCaller) return rawLeads.filter((l: any) => l.owner === currentUserName || isLeadOwnedByUser(l, state.session, employees));
     if (companyFilter === 'ALL') return rawLeads;
     if (companyFilter === 'UNMAPPED') return rawLeads.filter((l: any) => !l.operationalCompany);
-    return rawLeads.filter(
-      (l: any) =>
-        String(l.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase() ||
-        (!l.operationalCompany && l.owner && callerCompanyOwners.has(l.owner))
-    );
-  }, [rawLeads, isCaller, currentUserName, state.session, employees, companyFilter, callerCompanyOwners]);
+    return rawLeads.filter((l: any) => matchesWorkspaceScope(l, companyFilter, employees));
+  }, [rawLeads, isCaller, currentUserName, state.session, employees, companyFilter]);
 
   const unmappedLeadsCount = useMemo(
     () => rawLeads.filter((l: any) => !l.operationalCompany).length,
@@ -148,9 +151,9 @@ export default function OverviewView() {
 
   const customers = state.customers || [];
   const invoices = state.invoices || [];
-  const tasks = state.tasks || [];
-  const events = state.events || [];
-  const activity = state.activity || [];
+  const rawTasks = state.tasks || [];
+  const rawEvents = state.events || [];
+  const rawActivity = state.activity || [];
   const rawCalls = state.calls || [];
   const calls = useMemo(() => {
     if (isCaller) {
@@ -158,14 +161,34 @@ export default function OverviewView() {
     }
     if (companyFilter === 'ALL') return rawCalls;
     if (companyFilter === 'UNMAPPED') return rawCalls.filter((c: any) => !c.operationalCompany);
-    return rawCalls.filter(
-      (c: any) =>
-        String(c.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase() ||
-        (!c.operationalCompany && c.agent && callerCompanyOwners.has(c.agent))
-    );
-  }, [rawCalls, isCaller, state.session?.id, currentUserName, companyFilter, callerCompanyOwners]);
+    return rawCalls.filter((c: any) => matchesWorkspaceScope(c, companyFilter, employees));
+  }, [rawCalls, isCaller, state.session?.id, currentUserName, companyFilter, employees]);
+
+  const tasks = useMemo(() => {
+    if (isCaller || companyFilter === 'ALL' || companyFilter === 'UNMAPPED') return rawTasks;
+    const leadIds = new Set(leads.map((l: any) => l.id));
+    return rawTasks.filter((t: any) => (t.leadId ? leadIds.has(t.leadId) : matchesWorkspaceScope(t, companyFilter, employees)));
+  }, [rawTasks, isCaller, companyFilter, leads, employees]);
+
+  const events = useMemo(() => {
+    if (isCaller || companyFilter === 'ALL' || companyFilter === 'UNMAPPED') return rawEvents;
+    const leadIds = new Set(leads.map((l: any) => l.id));
+    return rawEvents.filter((e: any) => (e.leadId ? leadIds.has(e.leadId) : matchesWorkspaceScope(e, companyFilter, employees)));
+  }, [rawEvents, isCaller, companyFilter, leads, employees]);
+
+  const activity = useMemo(() => {
+    if (isCaller || companyFilter === 'ALL' || companyFilter === 'UNMAPPED') return rawActivity;
+    const leadIds = new Set(leads.map((l: any) => l.id));
+    return rawActivity.filter((a: any) => (a.leadId ? leadIds.has(a.leadId) : matchesWorkspaceScope(a, companyFilter, employees)));
+  }, [rawActivity, isCaller, companyFilter, leads, employees]);
+
   const notifications = state.notifications || [];
-  const reminders = state.reminders || [];
+  const rawReminders = state.reminders || [];
+  const reminders = useMemo(() => {
+    if (isCaller || companyFilter === 'ALL' || companyFilter === 'UNMAPPED') return rawReminders;
+    const leadIds = new Set(leads.map((l: any) => l.id));
+    return rawReminders.filter((r: any) => (r.leadId ? leadIds.has(r.leadId) : matchesWorkspaceScope(r, companyFilter, employees)));
+  }, [rawReminders, isCaller, companyFilter, leads, employees]);
 
   // Computed metrics strictly from real database records
   const totalLeads = leads.length;
@@ -429,14 +452,20 @@ export default function OverviewView() {
     <div className="space-y-5">
       <PageHeader
         title={`Good ${greeting}, ${userName}`}
-        subtitle={`Real-time overview across BrainNeti & StartAppGuru${state.lastSyncAt ? ` · Synced ${new Date(state.lastSyncAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST` : ''}`}
+        subtitle={`${companyFilter === 'BrainNeti' ? 'BrainNeti Workspace · Operations & Calling' : companyFilter === 'StartAppGuru' ? 'StartAppGuru Workspace · Operations & Calling' : 'Real-time overview across BrainNeti & StartAppGuru'}${state.lastSyncAt ? ` · Synced ${new Date(state.lastSyncAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST` : ''}`}
         actions={
           <>
             <select
               aria-label="Filter dashboard by company"
               data-testid="company-switcher"
               value={companyFilter}
-              onChange={(e) => setCompanyFilter(e.target.value as any)}
+              onChange={(e) => {
+                const val = e.target.value as any;
+                setCompanyFilter(val);
+                if (val === 'ALL' || val === 'BrainNeti' || val === 'StartAppGuru') {
+                  store.setWorkspace?.(val);
+                }
+              }}
               className="h-9 rounded-xl neu-inset px-3 text-xs font-semibold text-[#1C2433] outline-none"
             >
               <option value="ALL">All Companies ({rawLeads.length})</option>
