@@ -78,6 +78,19 @@ body {
     -3px -3px 8px rgba(255, 255, 255, 0.85);
 }
 
+.overview-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .overview-main-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
 .neu-inset {
   background: #E9EDF4;
   border: 1px solid rgba(225, 229, 237, 0.75);

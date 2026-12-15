@@ -553,8 +553,8 @@ export default function OverviewView() {
       </div>
 
       {/* Primary Operations Grid: Left (Callers & Lead Distribution) + Right (Quick Agenda) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-        <div className="lg:col-span-2 space-y-4 min-w-0">
+      <div className="overview-main-grid">
+        <div className="space-y-4 min-w-0">
           {/* Individual Caller Performance Dashboards */}
           <Card variant="clean" data-testid="admin-individual-callers">
             <CardHead
@@ -700,7 +700,7 @@ export default function OverviewView() {
         </div>
 
         {/* Right Column: Live Workspace Agenda (Recent Activity + Follow-ups) */}
-        <div className="lg:col-span-1 space-y-4 min-w-0">
+        <div className="space-y-4 min-w-0">
           <Card variant="clean" data-testid="recent-activities">
             <CardHead title="Recent Activity" sub="Latest workspace updates" />
             <div className="px-4 py-3 space-y-3 max-h-[250px] overflow-y-auto thin-scroll">

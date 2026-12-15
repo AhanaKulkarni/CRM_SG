@@ -583,17 +583,17 @@ export function LeadsView() {
         const displayName = isCompanyAsName ? '' : rawName;
         const businessName = l.operationalCompany || l.company || 'Direct Lead';
         return (
-          <div className="flex items-center gap-2.5 min-w-[170px] max-w-[230px]">
+          <div className="flex items-center gap-2.5 w-[220px] max-w-[220px] overflow-hidden">
             <Avatar name={displayName} size={30} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0">
                 {displayName ? (
                   <p className="font-medium text-[#1C2433] truncate">{displayName}</p>
                 ) : (
-                  <p className="text-xs italic text-[#778196]">Name not provided</p>
+                  <p className="text-xs italic text-[#778196] truncate">Name not provided</p>
                 )}
                 {(l.dnc || l.status === 'Do Not Call') && (
-                  <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold">DNC</span>
+                  <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-semibold shrink-0">DNC</span>
                 )}
               </div>
               <p className="text-[11px] text-[#778196] truncate">{businessName}</p>
