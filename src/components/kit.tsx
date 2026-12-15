@@ -47,10 +47,10 @@ export function Card({ variant = 'neu', className, children, ...p }: any) {
 
 export function CardHead({ title, sub, right }: any) {
   return (
-    <div className="flex items-start justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5">
+    <div className="flex items-start justify-between gap-3 px-4 sm:px-5 pt-4 pb-3 border-b border-[#E1E5ED]/60">
       <div className="min-w-0">
-        <h3 className="text-[15px] font-semibold text-[#1C2433] tracking-tight">{title}</h3>
-        {sub && <p className="text-xs text-[#778196] mt-0.5 leading-relaxed">{sub}</p>}
+        <h3 className="text-[14px] font-semibold text-[#1C2433] tracking-tight">{title}</h3>
+        {sub && <p className="text-[11px] text-[#778196] mt-0.5 leading-snug">{sub}</p>}
       </div>
       {right}
     </div>
@@ -63,11 +63,11 @@ export function PageHeader({ title, subtitle, actions }: any) {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-      className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-6"
+      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5"
     >
       <div className="min-w-0">
-        <h1 className="text-xl sm:text-[26px] font-semibold tracking-tight text-[#1C2433] leading-tight">{title}</h1>
-        {subtitle && <p className="text-xs sm:text-sm text-[#778196] mt-1">{subtitle}</p>}
+        <h1 className="text-lg sm:text-[22px] font-bold tracking-tight text-[#1C2433] leading-tight">{title}</h1>
+        {subtitle && <p className="text-xs text-[#64748B] mt-0.5">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2 items-center">{actions}</div>}
     </motion.div>
@@ -219,22 +219,22 @@ export function Avatar({ name = '', size = 32, color }: any) {
 export function Stat({ label, value, delta, icon: Icon, testid, hint }: any) {
   const up = delta && !String(delta).startsWith('-');
   return (
-    <Card className="p-4 sm:p-5 hover-lift" data-testid={testid}>
+    <Card className="p-3.5 sm:p-4 hover-lift" data-testid={testid}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-[#778196] uppercase tracking-wider truncate">{label}</span>
+        <span className="text-[11px] font-semibold text-[#64748B] uppercase tracking-wider truncate">{label}</span>
         {Icon && (
-          <span className="w-9 h-9 rounded-xl neu-surface text-brand flex items-center justify-center shrink-0">
+          <span className="w-8 h-8 rounded-xl bg-brand/10 text-brand flex items-center justify-center shrink-0">
             <Icon className="w-4 h-4" />
           </span>
         )}
       </div>
-      <div className="mt-3 text-xl sm:text-2xl font-semibold tracking-tight text-[#1C2433] tabular-nums">{value}</div>
+      <div className="mt-2 text-xl sm:text-[22px] font-bold tracking-tight text-[#1C2433] tabular-nums leading-none">{value}</div>
       {(delta || hint) && (
-        <div className="mt-1.5 text-xs flex items-center gap-1.5 flex-wrap">
+        <div className="mt-1.5 text-[11px] text-[#778196] flex items-center gap-1.5 flex-wrap leading-tight">
           {delta && (
             <span
               className={cn(
-                'font-semibold px-1.5 py-0.5 rounded-md text-[11px]',
+                'font-semibold px-1.5 py-0.5 rounded-md text-[10px]',
                 up ? 'bg-[#26A879]/12 text-[#26A879]' : 'bg-[#E15B63]/12 text-[#E15B63]'
               )}
             >

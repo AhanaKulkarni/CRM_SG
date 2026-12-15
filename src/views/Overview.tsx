@@ -449,7 +449,7 @@ export default function OverviewView() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageHeader
         title={`Good ${greeting}, ${userName}`}
         subtitle={`${companyFilter === 'BrainNeti' ? 'BrainNeti Workspace · Operations & Calling' : companyFilter === 'StartAppGuru' ? 'StartAppGuru Workspace · Operations & Calling' : 'Real-time overview across BrainNeti & StartAppGuru'}${state.lastSyncAt ? ` · Synced ${new Date(state.lastSyncAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST` : ''}`}
@@ -492,8 +492,8 @@ export default function OverviewView() {
         }
       />
 
-      {/* 8 Neumorphic KPI Cards */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 stagger">
+      {/* Compact 8 Neumorphic KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 stagger">
         <Stat
           testid="stat-total-leads"
           label="Total Leads"
@@ -552,152 +552,222 @@ export default function OverviewView() {
         />
       </div>
 
-      {/* Individual Caller Performance Dashboards */}
-      <Card variant="clean" data-testid="admin-individual-callers">
-        <CardHead
-          title="Individual Caller Dashboards"
-          sub="Click any caller to inspect live status, inbound/outbound breakdown, hourly analytics & timeline"
-        />
-        <div className="px-5 pb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {employees
-            .filter((e: any) => {
-              const isC = e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller');
-              if (!isC) return false;
-              if (companyFilter === 'BrainNeti' || companyFilter === 'StartAppGuru') {
-                return String(e.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase();
-              }
-              return true;
-            })
-            .map((caller: any) => {
-              const callerCalls = rawCalls.filter(
-                (c: any) =>
-                  c.employeeId === caller.id ||
-                  c.employeeId === caller.userId ||
-                  c.agent === caller.name ||
-                  (caller.plivoNumber && c.callerNumber === caller.plivoNumber)
-              );
-              const live = deriveLiveCallerStatus(callerCalls);
-              const cm = computeCallMetrics(callerCalls);
-              const assignedCount = rawLeads.filter((l: any) => isLeadOwnedByUser(l, caller, employees)).length;
-              return (
-                <div
-                  key={caller.id}
-                  onClick={() => setActiveCallerModal(caller)}
-                  data-testid={`open-caller-dashboard-${caller.id}`}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(ev) => {
-                    if (ev.key === 'Enter' || ev.key === ' ') setActiveCallerModal(caller);
-                  }}
-                  className="cursor-pointer text-left p-4 rounded-2xl bg-white/80 border border-[#E1E5ED] shadow-sm hover:border-brand/50 hover:shadow-md transition-all group flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar name={caller.name} size={36} />
-                        <div className="min-w-0">
-                          <p className="font-semibold text-sm text-[#1C2433] truncate group-hover:text-brand">
-                            {caller.name}
-                          </p>
-                          <p className="text-[11px] text-[#778196] truncate">{caller.plivoNumber || caller.email}</p>
+      {/* Primary Operations Grid: Left (Callers & Lead Distribution) + Right (Quick Agenda) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <div className="xl:col-span-8 space-y-4 min-w-0">
+          {/* Individual Caller Performance Dashboards */}
+          <Card variant="clean" data-testid="admin-individual-callers">
+            <CardHead
+              title="Individual Caller Dashboards"
+              sub="Click any caller to inspect live status, inbound/outbound breakdown, hourly analytics & timeline"
+            />
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {employees
+                .filter((e: any) => {
+                  const isC = e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller');
+                  if (!isC) return false;
+                  if (companyFilter === 'BrainNeti' || companyFilter === 'StartAppGuru') {
+                    return String(e.operationalCompany || '').toLowerCase() === companyFilter.toLowerCase();
+                  }
+                  return true;
+                })
+                .map((caller: any) => {
+                  const callerCalls = rawCalls.filter(
+                    (c: any) =>
+                      c.employeeId === caller.id ||
+                      c.employeeId === caller.userId ||
+                      c.agent === caller.name ||
+                      (caller.plivoNumber && c.callerNumber === caller.plivoNumber)
+                  );
+                  const live = deriveLiveCallerStatus(callerCalls);
+                  const cm = computeCallMetrics(callerCalls);
+                  const assignedCount = rawLeads.filter((l: any) => isLeadOwnedByUser(l, caller, employees)).length;
+                  return (
+                    <div
+                      key={caller.id}
+                      onClick={() => setActiveCallerModal(caller)}
+                      data-testid={`open-caller-dashboard-${caller.id}`}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') setActiveCallerModal(caller);
+                      }}
+                      className="cursor-pointer text-left p-3.5 rounded-2xl bg-[#F8FAFC] border border-[#E1E5ED] hover:border-brand/50 hover:bg-white hover:shadow-md transition-all group flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Avatar name={caller.name} size={34} />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-sm text-[#1C2433] truncate group-hover:text-brand">
+                                {caller.name}
+                              </p>
+                              <p className="text-[11px] text-[#778196] truncate">{caller.plivoNumber || caller.email}</p>
+                            </div>
+                          </div>
+                          <ArrowUpRight className="w-4 h-4 text-[#778196] group-hover:text-brand shrink-0 mt-0.5 transition-colors" />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <Badge tone={live.tone}>{live.label}</Badge>
+                          <select
+                            aria-label={`Assign company for ${caller.name}`}
+                            data-testid={`caller-company-select-${caller.id}`}
+                            value={caller.operationalCompany || ''}
+                            onClick={(ev) => ev.stopPropagation()}
+                            onChange={async (ev) => {
+                              ev.stopPropagation();
+                              const nextCompany = ev.target.value;
+                              const res = await fetch('/api/admin/manage-caller', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  employeeId: caller.id,
+                                  currentEmail: caller.email,
+                                  operationalCompany: nextCompany,
+                                }),
+                              });
+                              if (res.ok) {
+                                await store.refresh();
+                              }
+                            }}
+                            className="h-6 rounded-lg border border-[#E1E5ED] bg-white px-1.5 text-[11px] font-medium text-[#1C2433] outline-none"
+                          >
+                            <option value="">Unmapped Company</option>
+                            <option value="BrainNeti">BrainNeti</option>
+                            <option value="StartAppGuru">StartAppGuru</option>
+                          </select>
                         </div>
                       </div>
-                      <ArrowUpRight className="w-4 h-4 text-[#778196] group-hover:text-brand shrink-0 mt-0.5 transition-colors" />
+                      <div className="grid grid-cols-3 gap-2 text-[11px] p-2 rounded-xl bg-white border border-[#E1E5ED]/80">
+                        <div>
+                          <p className="text-[#778196] text-[10px]">Calls / Ans</p>
+                          <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">
+                            {cm.totalAttempts} / <span className="text-[#26A879]">{cm.connectedCalls}</span>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#778196] text-[10px]">Talk Time</p>
+                          <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">
+                            {formatTalkDuration(cm.totalTalkSeconds)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#778196] text-[10px]">Leads</p>
+                          <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">{assignedCount}</p>
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Badge tone={live.tone}>{live.label}</Badge>
-                      <select
-                        aria-label={`Assign company for ${caller.name}`}
-                        data-testid={`caller-company-select-${caller.id}`}
-                        value={caller.operationalCompany || ''}
-                        onClick={(ev) => ev.stopPropagation()}
-                        onChange={async (ev) => {
-                          ev.stopPropagation();
-                          const nextCompany = ev.target.value;
-                          const res = await fetch('/api/admin/manage-caller', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              employeeId: caller.id,
-                              currentEmail: caller.email,
-                              operationalCompany: nextCompany,
-                            }),
-                          });
-                          if (res.ok) {
-                            await store.refresh();
-                          }
-                        }}
-                        className="h-6 rounded-lg border border-[#E1E5ED] bg-white px-1.5 text-[11px] font-medium text-[#1C2433] outline-none"
-                      >
-                        <option value="">Unmapped Company</option>
-                        <option value="BrainNeti">BrainNeti</option>
-                        <option value="StartAppGuru">StartAppGuru</option>
-                      </select>
-                    </div>
+                  );
+                })}
+            </div>
+          </Card>
+
+          {/* Category-Wise Lead Counts & Caller-Wise Lead Allocations */}
+          <div className="grid md:grid-cols-2 gap-4">
+            <Card variant="clean" data-testid="admin-category-counts">
+              <CardHead title="Category-Wise Lead Counts" sub={`${categoryBreakdown.length} categories across ${totalLeads} leads · Click to inspect`} />
+              <div className="px-4 py-2 max-h-52 overflow-auto thin-scroll divide-y divide-[#E1E5ED]/70 text-xs">
+                {categoryBreakdown.slice(0, 12).map(([cat, c]) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setActiveCategoryModal(cat)}
+                    data-testid={`open-category-${cat}`}
+                    className="w-full py-2 px-1.5 rounded-lg hover:bg-[#EEF1F6]/80 flex items-center justify-between gap-2 text-left transition-colors"
+                  >
+                    <span className="font-medium text-[#1C2433] truncate">{cat}</span>
+                    <span className="tabular-nums text-[#778196] shrink-0 text-[11px]">
+                      {c.total} · <span className="text-[#26A879]">{c.assigned} asgn</span> ·{' '}
+                      <span className="text-[#E7A23A]">{c.unassigned} open</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Card>
+
+            <Card variant="clean" data-testid="admin-caller-allocations">
+              <CardHead title="Caller-Wise Lead Allocations" sub="Assigned vs unassigned distribution" />
+              <div className="px-4 py-2 max-h-52 overflow-auto thin-scroll divide-y divide-[#E1E5ED]/70 text-xs">
+                {callerLeadAllocations.map(([ownerName, count]) => (
+                  <div key={ownerName} className="py-2 flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#1C2433]">{ownerName}</span>
+                    <Badge tone={ownerName === 'Unassigned' ? 'warning' : 'success'}>{count} leads</Badge>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-[11px] p-2.5 rounded-xl bg-[#F4F6FA] border border-[#E1E5ED]/80">
-                    <div>
-                      <p className="text-[#778196] text-[10px]">Calls / Ans</p>
-                      <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">
-                        {cm.totalAttempts} / <span className="text-[#26A879]">{cm.connectedCalls}</span>
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#778196] text-[10px]">Talk Time</p>
-                      <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">
-                        {formatTalkDuration(cm.totalTalkSeconds)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[#778196] text-[10px]">Leads</p>
-                      <p className="font-semibold tabular-nums text-[#1C2433] mt-0.5">{assignedCount}</p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                ))}
+              </div>
+            </Card>
+          </div>
         </div>
-      </Card>
+
+        {/* Right Column: Live Workspace Agenda (Recent Activity + Follow-ups) */}
+        <div className="xl:col-span-4 space-y-4 min-w-0">
+          <Card variant="clean" data-testid="recent-activities">
+            <CardHead title="Recent Activity" sub="Latest workspace updates" />
+            <div className="px-4 py-3 space-y-3 max-h-[250px] overflow-y-auto thin-scroll">
+              {activity.length === 0 ? (
+                <p className="text-xs text-[#778196] py-6 text-center">No recent activity recorded</p>
+              ) : (
+                activity.slice(0, 6).map((a: any) => (
+                  <div key={a.id} className="flex gap-2.5 items-start">
+                    <Avatar name={a.who} size={26} />
+                    <div className="min-w-0 text-xs">
+                      <p className="text-[#64748B] leading-snug">
+                        <span className="font-semibold text-[#1C2433]">{a.who}</span> {a.what}{' '}
+                        <span className="font-semibold text-[#1C2433]">{a.target}</span>
+                      </p>
+                      <p className="text-[10px] text-[#778196] mt-0.5">{ago(a.time)}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          <Card variant="clean" data-testid="upcoming-meetings">
+            <CardHead
+              title="Upcoming Meetings"
+              sub="Next 7 days schedule"
+              right={
+                <Link href="/app/calendar" className="text-xs text-brand font-semibold hover:underline">
+                  Calendar
+                </Link>
+              }
+            />
+            <div className="px-4 py-3 space-y-2 max-h-[210px] overflow-y-auto thin-scroll">
+              {upcomingMeetings.length === 0 ? (
+                <div className="py-2 text-center">
+                  <p className="text-xs text-[#778196]">No upcoming meetings scheduled.</p>
+                  <Link href="/app/calendar" className="inline-block mt-2">
+                    <Button size="sm" variant="secondary">Schedule</Button>
+                  </Link>
+                </div>
+              ) : (
+                upcomingMeetings.slice(0, 5).map((m: any) => (
+                  <div key={m.id} className="flex items-center gap-2.5 p-2 rounded-xl bg-[#F8FAFC] border border-[#E1E5ED]/80">
+                    <div className="w-10 text-center rounded-lg bg-brand/10 py-1 shrink-0">
+                      <p className="text-[9px] uppercase text-brand font-bold">
+                        {new Date(m.date).toLocaleString('en-IN', { month: 'short' })}
+                      </p>
+                      <p className="text-xs font-bold text-[#1C2433]">{new Date(m.date).getDate()}</p>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold truncate text-[#1C2433]">{m.title}</p>
+                      <p className="text-[11px] text-[#778196] truncate">
+                        {m.time} · {m.duration}m · {m.withPerson || 'Team'}
+                      </p>
+                    </div>
+                    <Badge tone="neutral">{m.type}</Badge>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        </div>
+      </div>
 
       <CallerAttendanceSection
         isPrivileged={state.session?.role === 'Admin' || state.session?.role === 'Developer'}
       />
-
-      {/* Category-Wise Lead Counts & Caller-Wise Lead Allocations (Admin/Developer) */}
-      <div className="grid lg:grid-cols-2 gap-4">
-        <Card variant="clean" data-testid="admin-category-counts">
-          <CardHead title="Category-Wise Lead Counts" sub={`${categoryBreakdown.length} categories across ${totalLeads} leads · Click a section to inspect`} />
-          <div className="px-5 pb-5 max-h-56 overflow-auto divide-y divide-[#E1E5ED] text-xs">
-            {categoryBreakdown.slice(0, 12).map(([cat, c]) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setActiveCategoryModal(cat)}
-                data-testid={`open-category-${cat}`}
-                className="w-full py-2 px-1.5 -mx-1.5 rounded-lg hover:bg-[#EEF1F6]/80 flex items-center justify-between gap-2 text-left transition-colors"
-              >
-                <span className="font-medium text-[#1C2433] truncate">{cat}</span>
-                <span className="tabular-nums text-[#778196] shrink-0">
-                  {c.total} total · <span className="text-[#26A879]">{c.assigned} assigned</span> ·{' '}
-                  <span className="text-[#E7A23A]">{c.unassigned} unassigned</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </Card>
-
-        <Card variant="clean" data-testid="admin-caller-allocations">
-          <CardHead title="Caller-Wise Lead Allocations" sub="Assigned vs unassigned distribution" />
-          <div className="px-5 pb-5 divide-y divide-[#E1E5ED] text-xs">
-            {callerLeadAllocations.map(([ownerName, count]) => (
-              <div key={ownerName} className="py-2 flex items-center justify-between gap-2">
-                <span className="font-semibold text-[#1C2433]">{ownerName}</span>
-                <Badge tone={ownerName === 'Unassigned' ? 'warning' : 'success'}>{count} leads</Badge>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
 
       {/* Consolidated Organisation & Caller-Wise Call Analytics (Date-Filtered IST) */}
       <Card variant="clean" data-testid="consolidated-call-analytics">
@@ -764,9 +834,9 @@ export default function OverviewView() {
             </div>
           }
         />
-        <div className="px-5 pb-5 space-y-5">
+        <div className="px-4 sm:px-5 py-4 space-y-4">
           {/* Filtered Calling KPIs */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2.5 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
             <div className="p-2.5 rounded-xl neu-surface">
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Total Calls</p>
               <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-total-calls">
@@ -1367,8 +1437,8 @@ export default function OverviewView() {
         </Card>
       </div>
 
-      {/* Row 3: Sources, Recent Activity, Upcoming Meetings */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {/* Row 3: Lead Sources, Pending Tasks, Team Performance, Notifications */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card variant="clean" data-testid="lead-sources-chart" className="min-w-0">
           <CardHead title="Lead acquisition sources" sub="Share of total leads" />
           {sources.length === 0 ? (
@@ -1405,78 +1475,7 @@ export default function OverviewView() {
           )}
         </Card>
 
-        <Card data-testid="recent-activities">
-          <CardHead title="Recent activity" sub="Across your workspace" />
-          <div className="px-5 pb-5 space-y-4 max-h-[300px] overflow-y-auto thin-scroll">
-            {activity.length === 0 ? (
-              <p className="text-xs text-[#778196] py-6 text-center">No recent activity recorded</p>
-            ) : (
-              activity.slice(0, 6).map((a: any) => (
-                <div key={a.id} className="flex gap-3 items-start">
-                  <Avatar name={a.who} size={28} />
-                  <div className="min-w-0 text-sm">
-                    <p className="text-[#778196] leading-snug">
-                      <span className="font-semibold text-[#1C2433]">{a.who}</span> {a.what}{' '}
-                      <span className="font-semibold text-[#1C2433]">{a.target}</span>
-                    </p>
-                    <p className="text-[11px] text-[#778196]/80 mt-0.5">{ago(a.time)}</p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-
-        <Card data-testid="upcoming-meetings">
-          <CardHead
-            title="Upcoming meetings"
-            right={
-              <Link href="/app/calendar" className="text-xs text-brand font-semibold hover:underline">
-                Calendar
-              </Link>
-            }
-          />
-          <div className="px-4 pb-4 space-y-2">
-            {upcomingMeetings.length === 0 ? (
-              <div className="py-4">
-                <Empty
-                  title="No upcoming meetings"
-                  text="Schedule discovery calls and demos on your calendar."
-                  action={
-                    <Link href="/app/calendar">
-                      <Button size="sm" variant="secondary">
-                        Schedule
-                      </Button>
-                    </Link>
-                  }
-                />
-              </div>
-            ) : (
-              upcomingMeetings.slice(0, 5).map((m: any) => (
-                <div key={m.id} className="flex items-center gap-3 p-2.5 rounded-xl neu-surface hover:bg-white transition-colors">
-                  <div className="w-11 text-center rounded-xl bg-brand-soft py-1.5 shrink-0">
-                    <p className="text-[10px] uppercase text-brand font-bold">
-                      {new Date(m.date).toLocaleString('en-IN', { month: 'short' })}
-                    </p>
-                    <p className="text-sm font-bold text-[#1C2433]">{new Date(m.date).getDate()}</p>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold truncate text-[#1C2433]">{m.title}</p>
-                    <p className="text-xs text-[#778196]">
-                      {m.time} · {m.duration} min · {m.withPerson || 'Team'}
-                    </p>
-                  </div>
-                  <Badge tone="neutral">{m.type}</Badge>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
-      </div>
-
-      {/* Row 4: Pending Tasks, Employee Performance, Recent Calls / Notifications */}
-      <div className="grid lg:grid-cols-3 gap-4">
-        <Card data-testid="pending-tasks">
+        <Card variant="clean" data-testid="pending-tasks">
           <CardHead
             title="Pending tasks"
             right={
@@ -1515,7 +1514,10 @@ export default function OverviewView() {
             )}
           </div>
         </Card>
+      </div>
 
+      {/* Row 4: Team Performance & Notifications */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card variant="clean" data-testid="employee-performance">
           <CardHead title="Team performance" sub="Activity score & deals" />
           {employees.length === 0 ? (
