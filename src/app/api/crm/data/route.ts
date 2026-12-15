@@ -99,7 +99,11 @@ export async function GET() {
   const normalizedCalls = deduplicateCalls(all.callLogs || []).map((c: any) => {
     const { providerRecordingUrl, ...rest } = c;
     const callerIdDigits = String(c.callerId || '').replace(/\D/g, '').slice(-10);
-    const didOwner = callerIdDigits ? didToUser.get(callerIdDigits) : undefined;
+    const phoneDigits = String(c.phone || '').replace(/\D/g, '').slice(-10);
+    const didOwner =
+      (callerIdDigits && didToUser.get(callerIdDigits)) ||
+      (phoneDigits && didToUser.get(phoneDigits)) ||
+      undefined;
     const resolvedEmployeeId = c.employeeId || didOwner?.id || '';
     let resolvedAgent =
       (resolvedEmployeeId && userDisplayById.get(resolvedEmployeeId)) ||
@@ -140,7 +144,9 @@ export async function GET() {
         (c: any) =>
           (c.employeeId === user.id ||
             c.agent === callerName ||
-            (myDidDigits && String(c.callerId || '').replace(/\D/g, '').slice(-10) === myDidDigits)) &&
+            (myDidDigits &&
+              (String(c.callerId || '').replace(/\D/g, '').slice(-10) === myDidDigits ||
+                String(c.phone || '').replace(/\D/g, '').slice(-10) === myDidDigits))) &&
           isRecordAllowedForCallerCompany(c.operationalCompany, callerCompany)
       )
     : normalizedCalls;

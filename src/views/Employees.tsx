@@ -131,7 +131,23 @@ export default function EmployeesView() {
     }
   };
 
-  const employees = state.employees || [];
+  const rawEmployees = state.employees || [];
+  // Deduplicate defensively by stable ID or email while keeping distinct accounts intact
+  const employees = (() => {
+    const seenIds = new Set<string>();
+    const seenEmails = new Set<string>();
+    const out: any[] = [];
+    for (const e of rawEmployees) {
+      const idKey = String(e?.id || '').trim();
+      const emailKey = String(e?.email || '').trim().toLowerCase();
+      if (idKey && seenIds.has(idKey)) continue;
+      if (emailKey && seenEmails.has(emailKey)) continue;
+      if (idKey) seenIds.add(idKey);
+      if (emailKey) seenEmails.add(emailKey);
+      out.push(e);
+    }
+    return out;
+  })();
   const activeCount = employees.filter((e: any) => e.status === 'Active').length;
   const onLeaveCount = employees.filter((e: any) => e.status === 'On Leave').length;
   const avgAttendance =
@@ -244,15 +260,19 @@ export default function EmployeesView() {
                 >
                   <div className="flex items-center gap-3">
                     <Avatar name={e.name} size={44} color={e.color} />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="font-semibold truncate text-[#1C2433]">{e.name}</p>
                       <p className="text-xs text-[#778196] truncate">{e.designation}</p>
+                      {e.email && (
+                        <p className="text-[11px] text-[#778196] truncate mt-0.5">{e.email}</p>
+                      )}
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 mt-4">
+                  <div className="flex flex-wrap gap-1.5 mt-3">
                     <Badge tone="neutral">{e.dept}</Badge>
                     <Badge tone="brand">{e.role}</Badge>
                     <Badge>{e.status}</Badge>
+                    {e.assignedCallerId && <Badge tone="info">{e.assignedCallerId}</Badge>}
                   </div>
                   <div className="mt-4">
                     <div className="flex justify-between text-xs mb-1">
@@ -261,6 +281,22 @@ export default function EmployeesView() {
                     </div>
                     <Progress value={e.score || 80} color={e.color} />
                   </div>
+                  {isAdminOrDev && (
+                    <div className="mt-3 pt-2.5 border-t border-[#E1E5ED]/70 flex justify-end">
+                      <button
+                        type="button"
+                        data-testid={`edit-employee-name-${e.id}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          openManageAccount(e);
+                        }}
+                        className="text-xs font-medium text-brand hover:underline inline-flex items-center gap-1"
+                      >
+                        <KeyRound className="w-3 h-3" />
+                        Edit Name / Account
+                      </button>
+                    </div>
+                  )}
                 </Card>
               ))}
             </div>
@@ -272,6 +308,7 @@ export default function EmployeesView() {
         <CrudTable
           testid="employees"
           collection="employees"
+          rows={employees}
           entity="Employee"
           addLabel="Add employee"
           fields={FIELDS.employees()}

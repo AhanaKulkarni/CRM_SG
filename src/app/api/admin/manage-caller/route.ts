@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
+import { prisma, isPostgresConfigured } from '@/lib/prisma';
 
 export async function POST(request: Request) {
   try {
@@ -45,8 +46,20 @@ export async function POST(request: Request) {
     }
 
     const targetRole = targetUser?.role || targetEmp?.role || 'Caller';
-    if ((targetRole === 'Developer' || targetRole === 'Admin') && session.role !== 'Developer' && targetUser?.id !== session.id) {
-      return NextResponse.json({ error: 'Forbidden: Only Developer can modify Admin or Developer accounts.' }, { status: 403 });
+    const isSelf = Boolean(targetUser?.id && targetUser.id === session.id);
+    if (targetRole === 'Developer' && session.role !== 'Developer') {
+      return NextResponse.json({ error: 'Forbidden: Only Developer can modify Developer accounts.' }, { status: 403 });
+    }
+    const isSensitiveOtherAdminChange =
+      targetRole === 'Admin' &&
+      session.role !== 'Developer' &&
+      !isSelf &&
+      Boolean(newPassword || (newEmail && newEmail !== targetUser?.email) || (status && status !== targetUser?.status));
+    if (isSensitiveOtherAdminChange) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Developer can reset passwords or change email/status for another Admin account.' },
+        { status: 403 }
+      );
     }
 
     const changes: string[] = [];
@@ -123,8 +136,9 @@ export async function POST(request: Request) {
       await dbRepo.update('employees', targetEmp.id, empPatch);
     }
 
-    // Keep lead owner display name synchronized when caller display name changes
-    if (userPatch.name && oldName) {
+    // Keep lead owner, call agent, and session attendance display names synchronized when display name changes
+    if ((userPatch.name || empPatch.name) && oldName) {
+      const nextDisplayName = userPatch.name || empPatch.name;
       const leads = await dbRepo.get('leads');
       const matchingLeads = leads.filter(
         (l: any) =>
@@ -133,7 +147,34 @@ export async function POST(request: Request) {
           l.owner === oldName
       );
       for (const lead of matchingLeads) {
-        await dbRepo.update('leads', lead.id, { owner: userPatch.name });
+        await dbRepo.update('leads', lead.id, { owner: nextDisplayName });
+      }
+
+      const calls = await dbRepo.get('callLogs');
+      const matchingCalls = (calls || []).filter(
+        (c: any) =>
+          (targetUser?.id && c.employeeId === targetUser.id) ||
+          (targetEmp?.id && c.employeeId === targetEmp.id) ||
+          c.agent === oldName
+      );
+      for (const c of matchingCalls) {
+        await dbRepo.update('callLogs', c.id, { agent: nextDisplayName });
+      }
+
+      if (isPostgresConfigured()) {
+        const ids = [targetUser?.id, targetEmp?.id].filter(Boolean) as string[];
+        await prisma.employeeSession
+          .updateMany({
+            where: {
+              OR: [
+                ...(ids.length > 0 ? [{ userId: { in: ids } }] : []),
+                ...(oldEmail ? [{ email: oldEmail }] : []),
+                { employeeName: oldName },
+              ],
+            },
+            data: { employeeName: nextDisplayName },
+          })
+          .catch(() => {});
       }
     }
 

@@ -91,6 +91,23 @@ export function normPhone(p: string) {
   return (p || '').replace(/\D/g, '').slice(-10);
 }
 
+export function isOurPlivoDid(p?: string): boolean {
+  const d = normPhone(p || '');
+  if (!d) return false;
+  const known = new Set(
+    [
+      '2269857438',
+      '2269874466',
+      '2269854754',
+      normPhone(process.env.PLIVO_CALLER_ID || ''),
+      normPhone(process.env.PLIVO_PHONE_NUMBER || ''),
+      normPhone(process.env.PLIVO_CALLER_ID_CALLER2 || ''),
+      normPhone(process.env.PLIVO_CALLER_ID_CALLER3 || ''),
+    ].filter(Boolean)
+  );
+  return known.has(d);
+}
+
 export async function resolveCallingUser(opts: {
   employeeId?: string;
   agentHint?: string;
@@ -199,7 +216,18 @@ export async function upsertPlivoCallRecord(opts: {
       ? 'Inbound'
       : 'Outbound');
 
-  const targetPhone = inferredDirection === 'Inbound' ? opts.from || '' : opts.to || '';
+  const isExternalNum = (v?: string) => {
+    const s = String(v || '').trim();
+    if (!s || /^sip:/i.test(s) || s.toLowerCase().startsWith('aetherx_')) return false;
+    return normPhone(s).length >= 7 && !isOurPlivoDid(s);
+  };
+
+  let targetPhone = inferredDirection === 'Inbound' ? opts.from || '' : opts.to || '';
+  if (inferredDirection === 'Inbound' && !isExternalNum(targetPhone)) {
+    targetPhone =
+      [opts.from, opts.to, opts.callerId].find((v) => isExternalNum(v)) ||
+      (!toIsSip && !fromIsSip ? opts.from || opts.to || '' : '');
+  }
   const digits = normPhone(targetPhone);
 
   let existing = existingCalls.find(
@@ -224,9 +252,11 @@ export async function upsertPlivoCallRecord(opts: {
     inferredDirection = 'Inbound';
   }
 
+  const ourDidFromOpts = [opts.to, opts.from, opts.callerId].find((v) => isOurPlivoDid(v));
   const publicCallerId =
-    opts.callerId ||
-    (inferredDirection === 'Inbound' ? opts.to : opts.from && !fromIsSip ? opts.from : '') ||
+    (inferredDirection === 'Inbound'
+      ? ourDidFromOpts || (!isExternalNum(opts.to) && !toIsSip ? opts.to : '')
+      : opts.callerId || (opts.from && !fromIsSip ? opts.from : '')) ||
     phoneNumber ||
     AETHERX_PUBLIC_CALLER_ID_DISPLAY;
 
@@ -285,14 +315,30 @@ export async function upsertPlivoCallRecord(opts: {
           : existing.duration
         : 0;
 
+    const shouldFixPhone =
+      targetPhone &&
+      isExternalNum(targetPhone) &&
+      (!existing.phone || isOurPlivoDid(existing.phone) || /^sip:/i.test(existing.phone));
+    const nextPhone = shouldFixPhone ? targetPhone : existing.phone || targetPhone;
+    const nextContact =
+      shouldFixPhone && (!existing.contact || isOurPlivoDid(existing.contact) || existing.contact === 'External Contact')
+        ? contactName
+        : existing.contact;
+    const nextCallerId =
+      existing.callerId && isOurPlivoDid(existing.callerId)
+        ? existing.callerId
+        : ourDidFromOpts || existing.callerId || opts.callerId || publicCallerId;
+
     return await dbRepo.update('callLogs', existing.id, {
       bLegCallUuid: opts.bLegCallUuid || existing.bLegCallUuid || '',
       direction: inferredDirection,
+      phone: nextPhone,
+      contact: nextContact,
       leadId: existing.leadId || matchedLead?.id || opts.leadIdHint || '',
       customerId: existing.customerId || matchedCustomer?.id || opts.customerIdHint || '',
       employeeId: existing.employeeId || employeeId,
       agent: cleanExistingAgent || resolvedName,
-      callerId: existing.callerId || opts.callerId || publicCallerId,
+      callerId: nextCallerId,
       technicalResult: nextStatus,
       duration: finalDuration,
       startTime: toUtcIso(opts.startTime) || existing.startTime,
