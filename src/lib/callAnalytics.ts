@@ -112,6 +112,15 @@ export function isValidCallRecord(c: any, now = new Date()): boolean {
   return true;
 }
 
+export const DAILY_TALK_TARGET_MINUTES = 120;
+export const DAILY_TALK_TARGET_SECONDS = DAILY_TALK_TARGET_MINUTES * 60;
+export const DAILY_QUALIFYING_CALLS_TARGET = 45;
+export const QUALIFYING_CALL_MIN_SECONDS = 90;
+
+export function isQualifyingConnectedCall(c: any): boolean {
+  return isConnectedCall(c) && getConnectedTalkSeconds(c) > QUALIFYING_CALL_MIN_SECONDS;
+}
+
 export interface CallMetricsSummary {
   totalAttempts: number;
   inboundCalls: number;
@@ -121,6 +130,9 @@ export interface CallMetricsSummary {
   missedInboundCalls: number;
   missedOutboundCalls: number;
   connectedCalls: number;
+  qualifyingCalls: number;
+  nonQualifyingConnectedCalls: number;
+  pendingCrmUpdates: number;
   completedCalls: number;
   initiatedCalls: number;
   ringingCalls: number;
@@ -150,6 +162,9 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
   let missedInboundCalls = 0;
   let missedOutboundCalls = 0;
   let connectedCalls = 0;
+  let qualifyingCalls = 0;
+  let nonQualifyingConnectedCalls = 0;
+  let pendingCrmUpdates = 0;
   let completedCalls = 0;
   let initiatedCalls = 0;
   let ringingCalls = 0;
@@ -176,6 +191,8 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
 
     if (connected) {
       connectedCalls++;
+      if (talkSec > QUALIFYING_CALL_MIN_SECONDS) qualifyingCalls++;
+      else nonQualifyingConnectedCalls++;
       if (c?.endTime || tr === 'completed' || tr === 'answered/connected') completedCalls++;
       if (isInbound) answeredInboundCalls++;
       else answeredOutboundCalls++;
@@ -204,6 +221,11 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
       else missedOutboundCalls++;
     }
 
+    const disp = String(c?.disposition || '').trim();
+    if (!disp || disp === 'Pending Classification') {
+      pendingCrmUpdates++;
+    }
+
     const leadKey =
       c?.leadId ||
       (c?.phone ? String(c.phone).replace(/\D/g, '').slice(-10) : '') ||
@@ -228,6 +250,9 @@ export function computeCallMetrics(calls: any[], now = new Date()): CallMetricsS
     missedInboundCalls,
     missedOutboundCalls,
     connectedCalls,
+    qualifyingCalls,
+    nonQualifyingConnectedCalls,
+    pendingCrmUpdates,
     completedCalls,
     initiatedCalls,
     ringingCalls,
@@ -346,7 +371,7 @@ export function computeCallerWiseAnalytics(calls: any[], callerNames: string[], 
   });
 }
 
-export type DateFilterPreset = 'today' | 'tomorrow' | 'yesterday' | '7d' | '30d' | 'custom';
+export type DateFilterPreset = 'today' | 'tomorrow' | 'yesterday' | 'this_week' | 'this_month' | '7d' | '30d' | 'custom';
 
 export interface DateRangeBounds {
   startIst: string;
@@ -411,6 +436,17 @@ export function resolveDateFilterBounds(
     startIst = yesterdayIst;
     endIst = yesterdayIst;
     label = `Yesterday (${yesterdayIst})`;
+  } else if (preset === 'this_week') {
+    const [y, m, d] = todayIst.split('-').map(Number);
+    const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const daysSinceMon = (utcDay + 6) % 7;
+    startIst = toIstDateKey(new Date(Date.UTC(y, m - 1, d - daysSinceMon)));
+    endIst = todayIst;
+    label = `This Week (${startIst} to ${todayIst})`;
+  } else if (preset === 'this_month') {
+    startIst = `${todayIst.slice(0, 7)}-01`;
+    endIst = todayIst;
+    label = `This Month (${startIst} to ${todayIst})`;
   } else if (preset === '7d') {
     startIst = d7Ist;
     endIst = todayIst;
@@ -524,4 +560,63 @@ export function computeDailyCallBreakdown(calls: any[]): DailyCallBucket[] {
     }
   }
   return Array.from(map.values()).sort((a, b) => b.dateIst.localeCompare(a.dateIst));
+}
+
+export interface DailyPerformanceTargetSummary extends CallMetricsSummary {
+  talkMinutes: number;
+  talkTargetMinutes: number;
+  remainingTalkMinutes: number;
+  remainingTalkSeconds: number;
+  talkPct: number;
+  qualifyingTarget: number;
+  remainingQualifyingCalls: number;
+  qualifyingPct: number;
+  overallAchievementPct: number;
+  targetAchieved: boolean;
+  followUpsCompleted: number;
+  followUpsPending: number;
+  followUpsOverdue: number;
+}
+
+export function computeDailyPerformanceTargetSummary(
+  calls: any[],
+  reminders: any[] = [],
+  now = new Date()
+): DailyPerformanceTargetSummary {
+  const cm = computeCallMetrics(deduplicateCalls(calls || []), now);
+  const todayIst = toIstDateKey(now);
+  const talkMinutes = Math.floor(cm.totalTalkSeconds / 60);
+  const remainingTalkSeconds = Math.max(0, DAILY_TALK_TARGET_SECONDS - cm.totalTalkSeconds);
+  const remainingTalkMinutes = Math.ceil(remainingTalkSeconds / 60);
+  const talkPct = Math.min(100, Math.round((cm.totalTalkSeconds / DAILY_TALK_TARGET_SECONDS) * 100));
+  const remainingQualifyingCalls = Math.max(0, DAILY_QUALIFYING_CALLS_TARGET - cm.qualifyingCalls);
+  const qualifyingPct = Math.min(100, Math.round((cm.qualifyingCalls / DAILY_QUALIFYING_CALLS_TARGET) * 100));
+  const overallAchievementPct = Math.round((talkPct + qualifyingPct) / 2);
+  const targetAchieved =
+    cm.totalTalkSeconds >= DAILY_TALK_TARGET_SECONDS &&
+    cm.qualifyingCalls >= DAILY_QUALIFYING_CALLS_TARGET;
+
+  const remList = reminders || [];
+  const followUpsCompleted = remList.filter((r: any) => Boolean(r?.done)).length;
+  const followUpsPending = remList.filter((r: any) => !r?.done).length;
+  const followUpsOverdue = remList.filter(
+    (r: any) => !r?.done && r?.due && String(r.due).slice(0, 10) < todayIst
+  ).length;
+
+  return {
+    ...cm,
+    talkMinutes,
+    talkTargetMinutes: DAILY_TALK_TARGET_MINUTES,
+    remainingTalkMinutes,
+    remainingTalkSeconds,
+    talkPct,
+    qualifyingTarget: DAILY_QUALIFYING_CALLS_TARGET,
+    remainingQualifyingCalls,
+    qualifyingPct,
+    overallAchievementPct,
+    targetAchieved,
+    followUpsCompleted,
+    followUpsPending,
+    followUpsOverdue,
+  };
 }

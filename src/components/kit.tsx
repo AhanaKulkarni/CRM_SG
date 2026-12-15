@@ -556,6 +556,7 @@ export function CrudTable({
   selectable = false,
   selectedIds = [],
   onSelectionChange,
+  onSelectAllFiltered,
   selectionBar,
 }: any) {
   const store = useStore();
@@ -739,14 +740,16 @@ export function CrudTable({
             <span className="font-semibold" data-testid={`${testid}-selected-count`}>
               {selectedIds.length} selected
             </span>
-            {allVisibleSelected && !allFilteredSelected && filtered.length > view.length && (
+            {allVisibleSelected &&
+              ((serverMode && onSelectAllFiltered && totalRecords > view.length && selectedIds.length < totalRecords) ||
+                (!serverMode && !allFilteredSelected && filtered.length > view.length)) && (
               <button
                 type="button"
-                onClick={selectAllFiltered}
+                onClick={serverMode && onSelectAllFiltered ? onSelectAllFiltered : selectAllFiltered}
                 className="text-brand font-semibold hover:underline"
                 data-testid={`${testid}-select-all-filtered`}
               >
-                Select all {filtered.length} filtered {entity.toLowerCase()}s
+                Select all {(serverMode ? totalRecords : filtered.length).toLocaleString('en-IN')} filtered {entity.toLowerCase()}s
               </button>
             )}
           </div>

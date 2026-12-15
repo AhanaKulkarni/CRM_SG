@@ -156,6 +156,8 @@ model Lead {
   nextFollowUp      String?  @default("") @map("next_follow_up")
   lastCalled        String?  @default("") @map("last_called")
   dnc               Boolean  @default(false)
+  deletedAt         String?  @default("") @map("deleted_at")
+  deletedBy         String?  @default("") @map("deleted_by")
   assignmentHistory Json     @default("[]") @map("assignment_history")
   created           String   @default("")
   createdAt         DateTime @default(now()) @map("created_at")

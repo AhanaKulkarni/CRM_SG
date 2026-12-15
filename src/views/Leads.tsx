@@ -19,6 +19,8 @@ import {
   Eye,
   Upload,
   FileSpreadsheet,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import { useCall } from '@/components/CallContext';
@@ -212,6 +214,7 @@ export function LeadsView() {
   }, [store.workspace]);
   const [dateFrom, setDateFrom] = useState<string>(() => searchParams.get('dateFrom') || '');
   const [dateTo, setDateTo] = useState<string>(() => searchParams.get('dateTo') || '');
+  const [junkFilter, setJunkFilter] = useState<string>(() => searchParams.get('junkFilter') || '');
   const [serverItems, setServerItems] = useState<any[] | null>(null);
   const [serverTotal, setServerTotal] = useState<number>(0);
   const [serverTotalPages, setServerTotalPages] = useState<number>(1);
@@ -266,6 +269,19 @@ export function LeadsView() {
   const [assignConfirmOpen, setAssignConfirmOpen] = useState(false);
   const [mobileLeadLimit, setMobileLeadLimit] = useState(25);
   const [assigning, setAssigning] = useState(false);
+
+  // Safe Bulk Delete & Trash / Recovery state
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteProgress, setDeleteProgress] = useState<{ done: number; total: number } | null>(null);
+  const [deleteReport, setDeleteReport] = useState<{ processed: number; skipped: number } | null>(null);
+  const [rowDeleteTarget, setRowDeleteTarget] = useState<any | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashItems, setTrashItems] = useState<any[]>([]);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [selectedTrashIds, setSelectedTrashIds] = useState<string[]>([]);
+  const [trashPermConfirmOpen, setTrashPermConfirmOpen] = useState(false);
+  const [trashProcessing, setTrashProcessing] = useState(false);
 
   // Category / Quantity / Multi-caller Allocation state
   const [allocOpen, setAllocOpen] = useState(false);
@@ -501,6 +517,7 @@ export function LeadsView() {
       if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
       if (dateFrom) qs.set('dateFrom', dateFrom);
       if (dateTo) qs.set('dateTo', dateTo);
+      if (junkFilter) qs.set('junkFilter', junkFilter);
 
       const res = await fetch(`/api/crm/leads?${qs.toString()}`, {
         signal: ctrl.signal,
@@ -520,7 +537,49 @@ export function LeadsView() {
     } finally {
       if (!ctrl.signal.aborted) setLeadsLoading(false);
     }
-  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, reloadTick]);
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, junkFilter, reloadTick]);
+
+  const selectAllFilteredFromServer = async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (leadSearch.trim()) qs.set('search', leadSearch.trim());
+      if (leadFilters.operationalCompany) qs.set('company', leadFilters.operationalCompany);
+      if (leadFilters.campaignName) qs.set('campaign', leadFilters.campaignName);
+      if (leadFilters.city) qs.set('location', leadFilters.city);
+      if (leadFilters.category) qs.set('category', leadFilters.category);
+      if (leadFilters.status) qs.set('status', leadFilters.status);
+      if (leadFilters.source) qs.set('source', leadFilters.source);
+      if (leadFilters.priority) qs.set('priority', leadFilters.priority);
+      if (leadFilters.owner) qs.set('owner', leadFilters.owner);
+      if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
+      if (dateFrom) qs.set('dateFrom', dateFrom);
+      if (dateTo) qs.set('dateTo', dateTo);
+      if (junkFilter) qs.set('junkFilter', junkFilter);
+      qs.set('idsOnly', 'true');
+      const res = await fetch(`/api/crm/leads?${qs.toString()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to select matching leads');
+      const ids = Array.isArray(data.ids) ? data.ids : [];
+      setSelectedLeadIds(ids);
+      toast.success(`Selected all ${ids.length.toLocaleString('en-IN')} matching lead(s)`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to select matching leads');
+    }
+  };
+
+  const loadTrashLeads = async () => {
+    setTrashLoading(true);
+    try {
+      const res = await fetch('/api/crm/leads?includeDeleted=only&page=1&pageSize=200', { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to load Trash');
+      setTrashItems(Array.isArray(data.items) ? data.items : []);
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to load Trash');
+    } finally {
+      setTrashLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchServerLeads();
@@ -542,12 +601,13 @@ export function LeadsView() {
     if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
     if (dateFrom) qs.set('dateFrom', dateFrom);
     if (dateTo) qs.set('dateTo', dateTo);
+    if (junkFilter) qs.set('junkFilter', junkFilter);
     const queryStr = qs.toString();
     router.replace(queryStr ? `/app/leads?${queryStr}` : '/app/leads', { scroll: false });
-  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, router]);
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, junkFilter, router]);
 
   const hasAnyLeadFilter = Boolean(
-    leadSearch.trim() || Object.values(leadFilters).some(Boolean) || dateFrom || dateTo
+    leadSearch.trim() || Object.values(leadFilters).some(Boolean) || dateFrom || dateTo || junkFilter
   );
 
   const clearAllLeadFilters = () => {
@@ -565,6 +625,7 @@ export function LeadsView() {
     });
     setDateFrom('');
     setDateTo('');
+    setJunkFilter('');
     setLeadPage(1);
   };
 
@@ -770,6 +831,19 @@ export function LeadsView() {
               <Upload className="w-4 h-4" />
               Bulk Import
             </Button>
+            {isAdminOrDev && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setTrashOpen(true);
+                  loadTrashLeads();
+                }}
+                data-testid="leads-trash-btn"
+              >
+                <Trash2 className="w-4 h-4" />
+                Trash{typeof state.deletedLeadsCount === 'number' && state.deletedLeadsCount > 0 ? ` (${state.deletedLeadsCount})` : ''}
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={() => downloadCSV('leads', leads)}
@@ -849,6 +923,26 @@ export function LeadsView() {
                       setLeadPage(1);
                     }}
                   />
+                  {isAdminOrDev && (
+                    <select
+                      aria-label="Filter junk or incomplete leads"
+                      data-testid="leads-filter-junk"
+                      className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                      value={junkFilter}
+                      onChange={(e) => {
+                        setJunkFilter(e.target.value);
+                        setLeadPage(1);
+                      }}
+                    >
+                      <option value="">All Lead Quality</option>
+                      <option value="any_junk">Junk / Needs Cleanup</option>
+                      <option value="missing_name">Missing Contact Name</option>
+                      <option value="missing_phone">Missing Phone Number</option>
+                      <option value="invalid_phone">Invalid Phone Number</option>
+                      <option value="duplicate">Duplicate Phone / Email</option>
+                      <option value="incomplete">Incomplete Info</option>
+                    </select>
+                  )}
                 </div>
               }
               columns={cols}
@@ -856,25 +950,38 @@ export function LeadsView() {
               defaults={LDEF}
               searchKeys={['name', 'company', 'email', 'phone', 'owner']}
               onRowClick={(l: any) => router.push(`/app/leads/${l.id}`)}
-              rowActions={(l: any) =>
-                l.phone && !(l.dnc || l.status === 'Do Not Call') ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      call.startCall({
-                        phone: l.phone,
-                        contactName: l.name,
-                        company: l.company,
-                        leadId: l.id,
-                      })
-                    }
-                    className="p-1.5 rounded-lg text-[#26A879] hover:bg-[#26A879]/10 mr-1 transition-colors"
-                    title={`Call ${l.name}`}
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                  </button>
-                ) : null
-              }
+              rowActions={(l: any) => (
+                <div className="flex items-center gap-1">
+                  {l.phone && !(l.dnc || l.status === 'Do Not Call') ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        call.startCall({
+                          phone: l.phone,
+                          contactName: l.name,
+                          company: l.company,
+                          leadId: l.id,
+                        })
+                      }
+                      className="p-1.5 rounded-lg text-[#26A879] hover:bg-[#26A879]/10 transition-colors"
+                      title={`Call ${l.name}`}
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </button>
+                  ) : null}
+                  {isAdminOrDev && (
+                    <button
+                      type="button"
+                      onClick={() => setRowDeleteTarget(l)}
+                      data-testid={`lead-row-delete-${l.id}`}
+                      className="p-1.5 rounded-lg text-[#778196] hover:text-[#E15B63] hover:bg-[#E15B63]/10 transition-colors"
+                      title="Move lead to Trash"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
               filters={[
                 {
                   key: 'operationalCompany',
@@ -935,6 +1042,7 @@ export function LeadsView() {
               selectable={isAdminOrDev}
               selectedIds={selectedLeadIds}
               onSelectionChange={setSelectedLeadIds}
+              onSelectAllFiltered={selectAllFilteredFromServer}
               selectionBar={
                 isAdminOrDev ? (
                   <div className="flex flex-wrap items-center gap-2">
@@ -986,6 +1094,19 @@ export function LeadsView() {
                         Map → {comp}
                       </Button>
                     ))}
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => {
+                        setDeleteReport(null);
+                        setDeleteProgress(null);
+                        setDeleteConfirmOpen(true);
+                      }}
+                      data-testid="bulk-delete-open-btn"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Selected ({selectedLeadIds.length})
+                    </Button>
                     <Button
                       size="sm"
                       variant="secondary"
@@ -1634,6 +1755,364 @@ export function LeadsView() {
         </div>
       </Modal>
 
+      {/* Safe Bulk Delete Confirmation Modal */}
+      <Modal
+        open={deleteConfirmOpen}
+        onClose={() => {
+          if (!deleting) setDeleteConfirmOpen(false);
+        }}
+        title="Are you sure you want to delete these leads?"
+        description="Selected leads will be moved to Trash and removed from active CRM lists and dashboards."
+        testid="bulk-delete-confirm-modal"
+      >
+        <div className="space-y-4">
+          {(() => {
+            const selectedSet = new Set(selectedLeadIds);
+            const matched = [...(serverItems || []), ...allLeads].filter((l: any) => selectedSet.has(l.id));
+            const uniqueMatched = Array.from(new Map(matched.map((l: any) => [l.id, l])).values());
+            const companies = Array.from(
+              new Set(uniqueMatched.map((l: any) => l.operationalCompany || l.company || 'Direct Lead').filter(Boolean))
+            );
+            return (
+              <>
+                <div className="p-3.5 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 space-y-2 text-xs text-[#1C2433]">
+                  <div className="flex items-center gap-2 font-semibold text-[#bf3f47]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {selectedLeadIds.length.toLocaleString('en-IN')} lead(s) will be removed from active CRM lists
+                    </span>
+                  </div>
+                  <p className="text-[#5B6478]">
+                    Call logs, recordings, notes, and follow-up history will remain preserved. You can restore deleted leads from Trash anytime.
+                  </p>
+                  {companies.length > 0 && (
+                    <p className="text-[#1C2433]">
+                      <span className="font-semibold">Company / Category:</span> {companies.slice(0, 5).join(', ')}
+                      {companies.length > 5 ? ` (+${companies.length - 5} more)` : ''}
+                    </p>
+                  )}
+                </div>
+
+                {uniqueMatched.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#778196]">
+                      Selected Records Preview
+                    </p>
+                    <div className="max-h-36 overflow-y-auto rounded-xl border border-[#E1E5ED] divide-y divide-[#E1E5ED] bg-white text-xs">
+                      {uniqueMatched.slice(0, 6).map((l: any) => (
+                        <div key={l.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#1C2433] truncate">
+                            {l.name && String(l.name).trim() ? l.name : 'Name not provided'}
+                          </span>
+                          <span className="text-[#778196] shrink-0">
+                            {l.operationalCompany || l.company || 'Direct Lead'} · {l.phone || 'No phone'}
+                          </span>
+                        </div>
+                      ))}
+                      {selectedLeadIds.length > 6 && (
+                        <div className="px-3 py-1.5 text-[11px] text-[#778196] bg-[#F4F6FA]">
+                          …and {(selectedLeadIds.length - 6).toLocaleString('en-IN')} more lead(s)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {deleteProgress && (
+                  <div className="space-y-1.5" data-testid="bulk-delete-progress">
+                    <div className="flex justify-between text-xs font-medium text-[#1C2433]">
+                      <span>Moving leads to Trash…</span>
+                      <span className="tabular-nums">
+                        {deleteProgress.done.toLocaleString('en-IN')} / {deleteProgress.total.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[#E1E5ED] overflow-hidden">
+                      <div
+                        className="h-full bg-[#E15B63] transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, Math.round((deleteProgress.done / Math.max(1, deleteProgress.total)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {deleteReport && (
+                  <div
+                    className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 text-xs text-[#1d855f]"
+                    data-testid="bulk-delete-report"
+                  >
+                    Moved <strong>{deleteReport.processed.toLocaleString('en-IN')}</strong> lead(s) to Trash
+                    {deleteReport.skipped > 0 ? ` (${deleteReport.skipped} skipped)` : ''}.
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E1E5ED]">
+            <Button variant="secondary" disabled={deleting} onClick={() => setDeleteConfirmOpen(false)}>
+              {deleteReport ? 'Close' : 'Cancel'}
+            </Button>
+            {!deleteReport && (
+              <Button
+                variant="danger"
+                loading={deleting}
+                disabled={deleting || selectedLeadIds.length === 0}
+                data-testid="bulk-delete-confirm-btn"
+                onClick={async () => {
+                  setDeleting(true);
+                  const total = selectedLeadIds.length;
+                  setDeleteProgress({ done: 0, total });
+                  try {
+                    const BATCH_SIZE = 500;
+                    let totalProcessed = 0;
+                    let totalSkipped = 0;
+                    for (let b = 0; b < total; b += BATCH_SIZE) {
+                      const slice = selectedLeadIds.slice(b, b + BATCH_SIZE);
+                      const res = await fetch('/api/crm/leads/bulk-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ leadIds: slice, mode: 'soft' }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data?.error || 'Bulk delete failed');
+                      totalProcessed += Number(data.processed || 0);
+                      totalSkipped += Number(data.skipped || 0);
+                      setDeleteProgress({ done: Math.min(total, b + slice.length), total });
+                    }
+                    setDeleteReport({ processed: totalProcessed, skipped: totalSkipped });
+                    setSelectedLeadIds([]);
+                    await store.refresh();
+                    setReloadTick((t) => t + 1);
+                    toast.success(`Moved ${totalProcessed.toLocaleString('en-IN')} lead(s) to Trash`);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Bulk delete failed');
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete {selectedLeadIds.length.toLocaleString('en-IN')} Lead(s)
+              </Button>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Single Row Soft-Delete Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(rowDeleteTarget)}
+        onClose={() => setRowDeleteTarget(null)}
+        title="Are you sure you want to delete this lead?"
+        text={`"${rowDeleteTarget?.name || rowDeleteTarget?.company || 'Selected lead'}" (${rowDeleteTarget?.operationalCompany || rowDeleteTarget?.company || 'Direct Lead'}) will be moved to Trash and removed from active CRM lists. Call logs, recordings, and notes will be preserved.`}
+        onConfirm={async () => {
+          if (!rowDeleteTarget) return;
+          const id = rowDeleteTarget.id;
+          setRowDeleteTarget(null);
+          const res = await fetch(`/api/crm/leads/${id}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            setSelectedLeadIds((ids) => ids.filter((x) => x !== id));
+            await store.refresh();
+            setReloadTick((t) => t + 1);
+            toast.success('Lead moved to Trash');
+          } else {
+            toast.error(data?.error || 'Failed to delete lead');
+          }
+        }}
+      />
+
+      {/* Deleted Leads / Trash & Recovery Modal (Admin & Developer) */}
+      <Modal
+        open={trashOpen}
+        onClose={() => {
+          if (!trashProcessing) setTrashOpen(false);
+        }}
+        title="Deleted Leads · Trash & Recovery"
+        description="Restore deleted leads with all original details and call history, or permanently remove them."
+        wide
+        testid="leads-trash-modal"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[#778196]">
+              {trashItems.length} deleted lead(s) in Trash · {selectedTrashIds.length} selected
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {trashItems.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setSelectedTrashIds(
+                      selectedTrashIds.length === trashItems.length ? [] : trashItems.map((t: any) => t.id)
+                    )
+                  }
+                  data-testid="trash-select-all-btn"
+                >
+                  {selectedTrashIds.length === trashItems.length ? 'Deselect All' : 'Select All'}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={trashProcessing || selectedTrashIds.length === 0}
+                data-testid="trash-restore-selected-btn"
+                onClick={async () => {
+                  setTrashProcessing(true);
+                  try {
+                    const res = await fetch('/api/crm/leads/bulk-delete', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ leadIds: selectedTrashIds, mode: 'restore' }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data?.error || 'Restore failed');
+                    toast.success(`Restored ${data.processed || 0} lead(s)`);
+                    setSelectedTrashIds([]);
+                    await loadTrashLeads();
+                    await store.refresh();
+                    setReloadTick((t) => t + 1);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Restore failed');
+                  } finally {
+                    setTrashProcessing(false);
+                  }
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restore Selected ({selectedTrashIds.length})
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={trashProcessing || selectedTrashIds.length === 0}
+                data-testid="trash-perm-delete-open-btn"
+                onClick={() => setTrashPermConfirmOpen(true)}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Permanently Delete ({selectedTrashIds.length})
+              </Button>
+            </div>
+          </div>
+
+          {trashLoading ? (
+            <div className="py-10 text-center text-xs text-[#778196]">Loading deleted leads…</div>
+          ) : trashItems.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[#778196] rounded-xl bg-[#F4F6FA] border border-[#E1E5ED]">
+              Trash is empty. Deleted leads appear here for safe recovery.
+            </div>
+          ) : (
+            <div className="max-h-80 overflow-y-auto rounded-xl border border-[#E1E5ED] divide-y divide-[#E1E5ED] bg-white text-xs">
+              {trashItems.map((t: any) => {
+                const checked = selectedTrashIds.includes(t.id);
+                return (
+                  <div key={t.id} className="px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#F8FAFC]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedTrashIds((prev) =>
+                          checked ? prev.filter((x) => x !== t.id) : [...prev, t.id]
+                        )
+                      }
+                      data-testid={`trash-checkbox-${t.id}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-[#1C2433] truncate">
+                        {t.name && String(t.name).trim() ? t.name : 'Name not provided'}
+                      </p>
+                      <p className="text-[11px] text-[#778196] truncate">
+                        {t.operationalCompany || t.company || 'Direct Lead'} · {t.phone || 'No phone'} · Deleted by{' '}
+                        {t.deletedBy || 'Admin'} ({t.deletedAt ? formatIstDateTime(t.deletedAt) : '—'})
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={trashProcessing}
+                      data-testid={`trash-restore-${t.id}`}
+                      onClick={async () => {
+                        setTrashProcessing(true);
+                        try {
+                          const res = await fetch('/api/crm/leads/bulk-delete', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ leadIds: [t.id], mode: 'restore' }),
+                          });
+                          if (!res.ok) throw new Error('Restore failed');
+                          toast.success('Lead restored');
+                          setSelectedTrashIds((prev) => prev.filter((x) => x !== t.id));
+                          await loadTrashLeads();
+                          await store.refresh();
+                          setReloadTick((tTick) => tTick + 1);
+                        } catch {
+                          toast.error('Failed to restore lead');
+                        } finally {
+                          setTrashProcessing(false);
+                        }
+                      }}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restore
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {trashPermConfirmOpen && (
+            <div
+              className="p-3.5 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 space-y-2.5 text-xs"
+              data-testid="trash-perm-confirm-box"
+            >
+              <p className="font-semibold text-[#bf3f47]">
+                Permanently delete {selectedTrashIds.length} lead(s) from Trash?
+              </p>
+              <p className="text-[#5B6478]">
+                This cannot be undone. Historical call logs, recordings, and notes will remain intact in PostgreSQL.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setTrashPermConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={trashProcessing}
+                  data-testid="trash-perm-delete-confirm-btn"
+                  onClick={async () => {
+                    setTrashProcessing(true);
+                    try {
+                      const res = await fetch('/api/crm/leads/bulk-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ leadIds: selectedTrashIds, mode: 'permanent' }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data?.error || 'Permanent delete failed');
+                      toast.success(`Permanently deleted ${data.processed || 0} lead(s)`);
+                      setSelectedTrashIds([]);
+                      setTrashPermConfirmOpen(false);
+                      await loadTrashLeads();
+                      await store.refresh();
+                    } catch (err: any) {
+                      toast.error(err?.message || 'Permanent delete failed');
+                    } finally {
+                      setTrashProcessing(false);
+                    }
+                  }}
+                >
+                  Confirm Permanent Delete
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+
       {/* Bulk Lead Assignment Confirmation Modal */}
       <Modal
         open={assignConfirmOpen}
@@ -1713,6 +2192,364 @@ export function LeadsView() {
               Confirm Assignment
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      {/* Safe Bulk Delete Confirmation Modal */}
+      <Modal
+        open={deleteConfirmOpen}
+        onClose={() => {
+          if (!deleting) setDeleteConfirmOpen(false);
+        }}
+        title="Are you sure you want to delete these leads?"
+        description="Selected leads will be moved to Trash and removed from active CRM lists and dashboards."
+        testid="bulk-delete-confirm-modal"
+      >
+        <div className="space-y-4">
+          {(() => {
+            const selectedSet = new Set(selectedLeadIds);
+            const matched = [...(serverItems || []), ...allLeads].filter((l: any) => selectedSet.has(l.id));
+            const uniqueMatched = Array.from(new Map(matched.map((l: any) => [l.id, l])).values());
+            const companies = Array.from(
+              new Set(uniqueMatched.map((l: any) => l.operationalCompany || l.company || 'Direct Lead').filter(Boolean))
+            );
+            return (
+              <>
+                <div className="p-3.5 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 space-y-2 text-xs text-[#1C2433]">
+                  <div className="flex items-center gap-2 font-semibold text-[#bf3f47]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {selectedLeadIds.length.toLocaleString('en-IN')} lead(s) will be removed from active CRM lists
+                    </span>
+                  </div>
+                  <p className="text-[#5B6478]">
+                    Call logs, recordings, notes, and follow-up history will remain preserved. You can restore deleted leads from Trash anytime.
+                  </p>
+                  {companies.length > 0 && (
+                    <p className="text-[#1C2433]">
+                      <span className="font-semibold">Company / Category:</span> {companies.slice(0, 5).join(', ')}
+                      {companies.length > 5 ? ` (+${companies.length - 5} more)` : ''}
+                    </p>
+                  )}
+                </div>
+
+                {uniqueMatched.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#778196]">
+                      Selected Records Preview
+                    </p>
+                    <div className="max-h-36 overflow-y-auto rounded-xl border border-[#E1E5ED] divide-y divide-[#E1E5ED] bg-white text-xs">
+                      {uniqueMatched.slice(0, 6).map((l: any) => (
+                        <div key={l.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#1C2433] truncate">
+                            {l.name && String(l.name).trim() ? l.name : 'Name not provided'}
+                          </span>
+                          <span className="text-[#778196] shrink-0">
+                            {l.operationalCompany || l.company || 'Direct Lead'} · {l.phone || 'No phone'}
+                          </span>
+                        </div>
+                      ))}
+                      {selectedLeadIds.length > 6 && (
+                        <div className="px-3 py-1.5 text-[11px] text-[#778196] bg-[#F4F6FA]">
+                          …and {(selectedLeadIds.length - 6).toLocaleString('en-IN')} more lead(s)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {deleteProgress && (
+                  <div className="space-y-1.5" data-testid="bulk-delete-progress">
+                    <div className="flex justify-between text-xs font-medium text-[#1C2433]">
+                      <span>Moving leads to Trash…</span>
+                      <span className="tabular-nums">
+                        {deleteProgress.done.toLocaleString('en-IN')} / {deleteProgress.total.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[#E1E5ED] overflow-hidden">
+                      <div
+                        className="h-full bg-[#E15B63] transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, Math.round((deleteProgress.done / Math.max(1, deleteProgress.total)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {deleteReport && (
+                  <div
+                    className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 text-xs text-[#1d855f]"
+                    data-testid="bulk-delete-report"
+                  >
+                    Moved <strong>{deleteReport.processed.toLocaleString('en-IN')}</strong> lead(s) to Trash
+                    {deleteReport.skipped > 0 ? ` (${deleteReport.skipped} skipped)` : ''}.
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E1E5ED]">
+            <Button variant="secondary" disabled={deleting} onClick={() => setDeleteConfirmOpen(false)}>
+              {deleteReport ? 'Close' : 'Cancel'}
+            </Button>
+            {!deleteReport && (
+              <Button
+                variant="danger"
+                loading={deleting}
+                disabled={deleting || selectedLeadIds.length === 0}
+                data-testid="bulk-delete-confirm-btn"
+                onClick={async () => {
+                  setDeleting(true);
+                  const total = selectedLeadIds.length;
+                  setDeleteProgress({ done: 0, total });
+                  try {
+                    const BATCH_SIZE = 500;
+                    let totalProcessed = 0;
+                    let totalSkipped = 0;
+                    for (let b = 0; b < total; b += BATCH_SIZE) {
+                      const slice = selectedLeadIds.slice(b, b + BATCH_SIZE);
+                      const res = await fetch('/api/crm/leads/bulk-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ leadIds: slice, mode: 'soft' }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data?.error || 'Bulk delete failed');
+                      totalProcessed += Number(data.processed || 0);
+                      totalSkipped += Number(data.skipped || 0);
+                      setDeleteProgress({ done: Math.min(total, b + slice.length), total });
+                    }
+                    setDeleteReport({ processed: totalProcessed, skipped: totalSkipped });
+                    setSelectedLeadIds([]);
+                    await store.refresh();
+                    setReloadTick((t) => t + 1);
+                    toast.success(`Moved ${totalProcessed.toLocaleString('en-IN')} lead(s) to Trash`);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Bulk delete failed');
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete {selectedLeadIds.length.toLocaleString('en-IN')} Lead(s)
+              </Button>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Single Row Soft-Delete Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(rowDeleteTarget)}
+        onClose={() => setRowDeleteTarget(null)}
+        title="Are you sure you want to delete this lead?"
+        text={`"${rowDeleteTarget?.name || rowDeleteTarget?.company || 'Selected lead'}" (${rowDeleteTarget?.operationalCompany || rowDeleteTarget?.company || 'Direct Lead'}) will be moved to Trash and removed from active CRM lists. Call logs, recordings, and notes will be preserved.`}
+        onConfirm={async () => {
+          if (!rowDeleteTarget) return;
+          const id = rowDeleteTarget.id;
+          setRowDeleteTarget(null);
+          const res = await fetch(`/api/crm/leads/${id}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            setSelectedLeadIds((ids) => ids.filter((x) => x !== id));
+            await store.refresh();
+            setReloadTick((t) => t + 1);
+            toast.success('Lead moved to Trash');
+          } else {
+            toast.error(data?.error || 'Failed to delete lead');
+          }
+        }}
+      />
+
+      {/* Deleted Leads / Trash & Recovery Modal (Admin & Developer) */}
+      <Modal
+        open={trashOpen}
+        onClose={() => {
+          if (!trashProcessing) setTrashOpen(false);
+        }}
+        title="Deleted Leads · Trash & Recovery"
+        description="Restore deleted leads with all original details and call history, or permanently remove them."
+        wide
+        testid="leads-trash-modal"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[#778196]">
+              {trashItems.length} deleted lead(s) in Trash · {selectedTrashIds.length} selected
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {trashItems.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setSelectedTrashIds(
+                      selectedTrashIds.length === trashItems.length ? [] : trashItems.map((t: any) => t.id)
+                    )
+                  }
+                  data-testid="trash-select-all-btn"
+                >
+                  {selectedTrashIds.length === trashItems.length ? 'Deselect All' : 'Select All'}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={trashProcessing || selectedTrashIds.length === 0}
+                data-testid="trash-restore-selected-btn"
+                onClick={async () => {
+                  setTrashProcessing(true);
+                  try {
+                    const res = await fetch('/api/crm/leads/bulk-delete', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ leadIds: selectedTrashIds, mode: 'restore' }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data?.error || 'Restore failed');
+                    toast.success(`Restored ${data.processed || 0} lead(s)`);
+                    setSelectedTrashIds([]);
+                    await loadTrashLeads();
+                    await store.refresh();
+                    setReloadTick((t) => t + 1);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Restore failed');
+                  } finally {
+                    setTrashProcessing(false);
+                  }
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restore Selected ({selectedTrashIds.length})
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={trashProcessing || selectedTrashIds.length === 0}
+                data-testid="trash-perm-delete-open-btn"
+                onClick={() => setTrashPermConfirmOpen(true)}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Permanently Delete ({selectedTrashIds.length})
+              </Button>
+            </div>
+          </div>
+
+          {trashLoading ? (
+            <div className="py-10 text-center text-xs text-[#778196]">Loading deleted leads…</div>
+          ) : trashItems.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[#778196] rounded-xl bg-[#F4F6FA] border border-[#E1E5ED]">
+              Trash is empty. Deleted leads appear here for safe recovery.
+            </div>
+          ) : (
+            <div className="max-h-80 overflow-y-auto rounded-xl border border-[#E1E5ED] divide-y divide-[#E1E5ED] bg-white text-xs">
+              {trashItems.map((t: any) => {
+                const checked = selectedTrashIds.includes(t.id);
+                return (
+                  <div key={t.id} className="px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#F8FAFC]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedTrashIds((prev) =>
+                          checked ? prev.filter((x) => x !== t.id) : [...prev, t.id]
+                        )
+                      }
+                      data-testid={`trash-checkbox-${t.id}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-[#1C2433] truncate">
+                        {t.name && String(t.name).trim() ? t.name : 'Name not provided'}
+                      </p>
+                      <p className="text-[11px] text-[#778196] truncate">
+                        {t.operationalCompany || t.company || 'Direct Lead'} · {t.phone || 'No phone'} · Deleted by{' '}
+                        {t.deletedBy || 'Admin'} ({t.deletedAt ? formatIstDateTime(t.deletedAt) : '—'})
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={trashProcessing}
+                      data-testid={`trash-restore-${t.id}`}
+                      onClick={async () => {
+                        setTrashProcessing(true);
+                        try {
+                          const res = await fetch('/api/crm/leads/bulk-delete', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ leadIds: [t.id], mode: 'restore' }),
+                          });
+                          if (!res.ok) throw new Error('Restore failed');
+                          toast.success('Lead restored');
+                          setSelectedTrashIds((prev) => prev.filter((x) => x !== t.id));
+                          await loadTrashLeads();
+                          await store.refresh();
+                          setReloadTick((tTick) => tTick + 1);
+                        } catch {
+                          toast.error('Failed to restore lead');
+                        } finally {
+                          setTrashProcessing(false);
+                        }
+                      }}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restore
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {trashPermConfirmOpen && (
+            <div
+              className="p-3.5 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 space-y-2.5 text-xs"
+              data-testid="trash-perm-confirm-box"
+            >
+              <p className="font-semibold text-[#bf3f47]">
+                Permanently delete {selectedTrashIds.length} lead(s) from Trash?
+              </p>
+              <p className="text-[#5B6478]">
+                This cannot be undone. Historical call logs, recordings, and notes will remain intact in PostgreSQL.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setTrashPermConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={trashProcessing}
+                  data-testid="trash-perm-delete-confirm-btn"
+                  onClick={async () => {
+                    setTrashProcessing(true);
+                    try {
+                      const res = await fetch('/api/crm/leads/bulk-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ leadIds: selectedTrashIds, mode: 'permanent' }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data?.error || 'Permanent delete failed');
+                      toast.success(`Permanently deleted ${data.processed || 0} lead(s)`);
+                      setSelectedTrashIds([]);
+                      setTrashPermConfirmOpen(false);
+                      await loadTrashLeads();
+                      await store.refresh();
+                    } catch (err: any) {
+                      toast.error(err?.message || 'Permanent delete failed');
+                    } finally {
+                      setTrashProcessing(false);
+                    }
+                  }}
+                >
+                  Confirm Permanent Delete
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </Modal>
 
@@ -2158,6 +2995,364 @@ export function LeadsView() {
               Confirm Allocation ({allocPlan.totalAllocated})
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      {/* Safe Bulk Delete Confirmation Modal */}
+      <Modal
+        open={deleteConfirmOpen}
+        onClose={() => {
+          if (!deleting) setDeleteConfirmOpen(false);
+        }}
+        title="Are you sure you want to delete these leads?"
+        description="Selected leads will be moved to Trash and removed from active CRM lists and dashboards."
+        testid="bulk-delete-confirm-modal"
+      >
+        <div className="space-y-4">
+          {(() => {
+            const selectedSet = new Set(selectedLeadIds);
+            const matched = [...(serverItems || []), ...allLeads].filter((l: any) => selectedSet.has(l.id));
+            const uniqueMatched = Array.from(new Map(matched.map((l: any) => [l.id, l])).values());
+            const companies = Array.from(
+              new Set(uniqueMatched.map((l: any) => l.operationalCompany || l.company || 'Direct Lead').filter(Boolean))
+            );
+            return (
+              <>
+                <div className="p-3.5 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 space-y-2 text-xs text-[#1C2433]">
+                  <div className="flex items-center gap-2 font-semibold text-[#bf3f47]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {selectedLeadIds.length.toLocaleString('en-IN')} lead(s) will be removed from active CRM lists
+                    </span>
+                  </div>
+                  <p className="text-[#5B6478]">
+                    Call logs, recordings, notes, and follow-up history will remain preserved. You can restore deleted leads from Trash anytime.
+                  </p>
+                  {companies.length > 0 && (
+                    <p className="text-[#1C2433]">
+                      <span className="font-semibold">Company / Category:</span> {companies.slice(0, 5).join(', ')}
+                      {companies.length > 5 ? ` (+${companies.length - 5} more)` : ''}
+                    </p>
+                  )}
+                </div>
+
+                {uniqueMatched.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#778196]">
+                      Selected Records Preview
+                    </p>
+                    <div className="max-h-36 overflow-y-auto rounded-xl border border-[#E1E5ED] divide-y divide-[#E1E5ED] bg-white text-xs">
+                      {uniqueMatched.slice(0, 6).map((l: any) => (
+                        <div key={l.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#1C2433] truncate">
+                            {l.name && String(l.name).trim() ? l.name : 'Name not provided'}
+                          </span>
+                          <span className="text-[#778196] shrink-0">
+                            {l.operationalCompany || l.company || 'Direct Lead'} · {l.phone || 'No phone'}
+                          </span>
+                        </div>
+                      ))}
+                      {selectedLeadIds.length > 6 && (
+                        <div className="px-3 py-1.5 text-[11px] text-[#778196] bg-[#F4F6FA]">
+                          …and {(selectedLeadIds.length - 6).toLocaleString('en-IN')} more lead(s)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {deleteProgress && (
+                  <div className="space-y-1.5" data-testid="bulk-delete-progress">
+                    <div className="flex justify-between text-xs font-medium text-[#1C2433]">
+                      <span>Moving leads to Trash…</span>
+                      <span className="tabular-nums">
+                        {deleteProgress.done.toLocaleString('en-IN')} / {deleteProgress.total.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[#E1E5ED] overflow-hidden">
+                      <div
+                        className="h-full bg-[#E15B63] transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, Math.round((deleteProgress.done / Math.max(1, deleteProgress.total)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {deleteReport && (
+                  <div
+                    className="p-3 rounded-xl bg-[#26A879]/10 border border-[#26A879]/30 text-xs text-[#1d855f]"
+                    data-testid="bulk-delete-report"
+                  >
+                    Moved <strong>{deleteReport.processed.toLocaleString('en-IN')}</strong> lead(s) to Trash
+                    {deleteReport.skipped > 0 ? ` (${deleteReport.skipped} skipped)` : ''}.
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#E1E5ED]">
+            <Button variant="secondary" disabled={deleting} onClick={() => setDeleteConfirmOpen(false)}>
+              {deleteReport ? 'Close' : 'Cancel'}
+            </Button>
+            {!deleteReport && (
+              <Button
+                variant="danger"
+                loading={deleting}
+                disabled={deleting || selectedLeadIds.length === 0}
+                data-testid="bulk-delete-confirm-btn"
+                onClick={async () => {
+                  setDeleting(true);
+                  const total = selectedLeadIds.length;
+                  setDeleteProgress({ done: 0, total });
+                  try {
+                    const BATCH_SIZE = 500;
+                    let totalProcessed = 0;
+                    let totalSkipped = 0;
+                    for (let b = 0; b < total; b += BATCH_SIZE) {
+                      const slice = selectedLeadIds.slice(b, b + BATCH_SIZE);
+                      const res = await fetch('/api/crm/leads/bulk-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ leadIds: slice, mode: 'soft' }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data?.error || 'Bulk delete failed');
+                      totalProcessed += Number(data.processed || 0);
+                      totalSkipped += Number(data.skipped || 0);
+                      setDeleteProgress({ done: Math.min(total, b + slice.length), total });
+                    }
+                    setDeleteReport({ processed: totalProcessed, skipped: totalSkipped });
+                    setSelectedLeadIds([]);
+                    await store.refresh();
+                    setReloadTick((t) => t + 1);
+                    toast.success(`Moved ${totalProcessed.toLocaleString('en-IN')} lead(s) to Trash`);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Bulk delete failed');
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete {selectedLeadIds.length.toLocaleString('en-IN')} Lead(s)
+              </Button>
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Single Row Soft-Delete Confirmation Modal */}
+      <ConfirmModal
+        open={Boolean(rowDeleteTarget)}
+        onClose={() => setRowDeleteTarget(null)}
+        title="Are you sure you want to delete this lead?"
+        text={`"${rowDeleteTarget?.name || rowDeleteTarget?.company || 'Selected lead'}" (${rowDeleteTarget?.operationalCompany || rowDeleteTarget?.company || 'Direct Lead'}) will be moved to Trash and removed from active CRM lists. Call logs, recordings, and notes will be preserved.`}
+        onConfirm={async () => {
+          if (!rowDeleteTarget) return;
+          const id = rowDeleteTarget.id;
+          setRowDeleteTarget(null);
+          const res = await fetch(`/api/crm/leads/${id}`, { method: 'DELETE' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            setSelectedLeadIds((ids) => ids.filter((x) => x !== id));
+            await store.refresh();
+            setReloadTick((t) => t + 1);
+            toast.success('Lead moved to Trash');
+          } else {
+            toast.error(data?.error || 'Failed to delete lead');
+          }
+        }}
+      />
+
+      {/* Deleted Leads / Trash & Recovery Modal (Admin & Developer) */}
+      <Modal
+        open={trashOpen}
+        onClose={() => {
+          if (!trashProcessing) setTrashOpen(false);
+        }}
+        title="Deleted Leads · Trash & Recovery"
+        description="Restore deleted leads with all original details and call history, or permanently remove them."
+        wide
+        testid="leads-trash-modal"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[#778196]">
+              {trashItems.length} deleted lead(s) in Trash · {selectedTrashIds.length} selected
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {trashItems.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setSelectedTrashIds(
+                      selectedTrashIds.length === trashItems.length ? [] : trashItems.map((t: any) => t.id)
+                    )
+                  }
+                  data-testid="trash-select-all-btn"
+                >
+                  {selectedTrashIds.length === trashItems.length ? 'Deselect All' : 'Select All'}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={trashProcessing || selectedTrashIds.length === 0}
+                data-testid="trash-restore-selected-btn"
+                onClick={async () => {
+                  setTrashProcessing(true);
+                  try {
+                    const res = await fetch('/api/crm/leads/bulk-delete', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ leadIds: selectedTrashIds, mode: 'restore' }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data?.error || 'Restore failed');
+                    toast.success(`Restored ${data.processed || 0} lead(s)`);
+                    setSelectedTrashIds([]);
+                    await loadTrashLeads();
+                    await store.refresh();
+                    setReloadTick((t) => t + 1);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'Restore failed');
+                  } finally {
+                    setTrashProcessing(false);
+                  }
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restore Selected ({selectedTrashIds.length})
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={trashProcessing || selectedTrashIds.length === 0}
+                data-testid="trash-perm-delete-open-btn"
+                onClick={() => setTrashPermConfirmOpen(true)}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Permanently Delete ({selectedTrashIds.length})
+              </Button>
+            </div>
+          </div>
+
+          {trashLoading ? (
+            <div className="py-10 text-center text-xs text-[#778196]">Loading deleted leads…</div>
+          ) : trashItems.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[#778196] rounded-xl bg-[#F4F6FA] border border-[#E1E5ED]">
+              Trash is empty. Deleted leads appear here for safe recovery.
+            </div>
+          ) : (
+            <div className="max-h-80 overflow-y-auto rounded-xl border border-[#E1E5ED] divide-y divide-[#E1E5ED] bg-white text-xs">
+              {trashItems.map((t: any) => {
+                const checked = selectedTrashIds.includes(t.id);
+                return (
+                  <div key={t.id} className="px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#F8FAFC]">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedTrashIds((prev) =>
+                          checked ? prev.filter((x) => x !== t.id) : [...prev, t.id]
+                        )
+                      }
+                      data-testid={`trash-checkbox-${t.id}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-[#1C2433] truncate">
+                        {t.name && String(t.name).trim() ? t.name : 'Name not provided'}
+                      </p>
+                      <p className="text-[11px] text-[#778196] truncate">
+                        {t.operationalCompany || t.company || 'Direct Lead'} · {t.phone || 'No phone'} · Deleted by{' '}
+                        {t.deletedBy || 'Admin'} ({t.deletedAt ? formatIstDateTime(t.deletedAt) : '—'})
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={trashProcessing}
+                      data-testid={`trash-restore-${t.id}`}
+                      onClick={async () => {
+                        setTrashProcessing(true);
+                        try {
+                          const res = await fetch('/api/crm/leads/bulk-delete', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ leadIds: [t.id], mode: 'restore' }),
+                          });
+                          if (!res.ok) throw new Error('Restore failed');
+                          toast.success('Lead restored');
+                          setSelectedTrashIds((prev) => prev.filter((x) => x !== t.id));
+                          await loadTrashLeads();
+                          await store.refresh();
+                          setReloadTick((tTick) => tTick + 1);
+                        } catch {
+                          toast.error('Failed to restore lead');
+                        } finally {
+                          setTrashProcessing(false);
+                        }
+                      }}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Restore
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {trashPermConfirmOpen && (
+            <div
+              className="p-3.5 rounded-xl bg-[#E15B63]/10 border border-[#E15B63]/30 space-y-2.5 text-xs"
+              data-testid="trash-perm-confirm-box"
+            >
+              <p className="font-semibold text-[#bf3f47]">
+                Permanently delete {selectedTrashIds.length} lead(s) from Trash?
+              </p>
+              <p className="text-[#5B6478]">
+                This cannot be undone. Historical call logs, recordings, and notes will remain intact in PostgreSQL.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setTrashPermConfirmOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={trashProcessing}
+                  data-testid="trash-perm-delete-confirm-btn"
+                  onClick={async () => {
+                    setTrashProcessing(true);
+                    try {
+                      const res = await fetch('/api/crm/leads/bulk-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ leadIds: selectedTrashIds, mode: 'permanent' }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data?.error || 'Permanent delete failed');
+                      toast.success(`Permanently deleted ${data.processed || 0} lead(s)`);
+                      setSelectedTrashIds([]);
+                      setTrashPermConfirmOpen(false);
+                      await loadTrashLeads();
+                      await store.refresh();
+                    } catch (err: any) {
+                      toast.error(err?.message || 'Permanent delete failed');
+                    } finally {
+                      setTrashProcessing(false);
+                    }
+                  }}
+                >
+                  Confirm Permanent Delete
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </Modal>
     </div>
@@ -3038,11 +4233,11 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
       <ConfirmModal
         open={del}
         onClose={() => setDel(false)}
-        title="Delete lead?"
-        text={`Are you sure you want to delete ${lead.name} (${lead.company})?`}
-        onConfirm={() => {
-          store.remove('leads', lead.id);
-          toast.success('Lead deleted');
+        title="Are you sure you want to delete this lead?"
+        text={`"${lead.name || lead.company || 'This lead'}" (${lead.operationalCompany || lead.company || 'Direct Lead'}) will be moved to Trash and removed from active CRM lists. Call logs, recordings, and notes remain preserved and can be restored from Trash.`}
+        onConfirm={async () => {
+          await store.remove('leads', lead.id);
+          toast.success('Lead moved to Trash');
           router.push('/app/leads');
         }}
       />

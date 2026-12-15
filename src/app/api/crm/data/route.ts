@@ -67,14 +67,17 @@ export async function GET() {
   const callerName = user.name;
   const callerCompany = resolveUserOperationalCompany(user, [...(all.authorisedUsers || []), ...(all.employees || [])]);
 
+  const activeLeads = (all.leads || []).filter((l: any) => !l.deletedAt);
+  const deletedLeadsCount = isCaller ? 0 : (all.leads || []).filter((l: any) => Boolean(l.deletedAt)).length;
+
   // Strict caller scoping: Callers see ONLY leads explicitly assigned to them AND matching their operational company
   const scopedLeads = isCaller
-    ? (all.leads || []).filter(
+    ? activeLeads.filter(
         (l: any) =>
           isLeadOwnedByUser(l, user, all.employees || []) &&
           isRecordAllowedForCallerCompany(l.operationalCompany, callerCompany)
       )
-    : all.leads || [];
+    : activeLeads;
 
   const userDisplayById = new Map<string, string>();
   const didToUser = new Map<string, { id: string; name: string }>();
@@ -223,6 +226,7 @@ export async function GET() {
     orgs: all.organisations || [],
     employees: all.employees || [],
     leads: scopedLeads,
+    deletedLeadsCount,
     customers: all.customers || [],
     tasks: scopedTasks,
     todos: all.todos || [],

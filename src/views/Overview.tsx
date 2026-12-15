@@ -54,6 +54,7 @@ import {
 import { AdminCallerDashboardModal } from '@/components/AdminCallerDashboardModal';
 import { CallerAttendanceSection } from '@/components/CallerAttendanceSection';
 import { CompanyLeadsModal } from '@/components/CompanyLeadsModal';
+import { CallerDailyPerformanceCard, AdminDailyPerformanceSection } from '@/components/DailyPerformanceSection';
 import { getLeadCategory } from '@/lib/leadImport';
 import { isLeadOwnedByUser } from '@/lib/rbac';
 import {
@@ -444,6 +445,8 @@ export default function OverviewView() {
             </div>
           </div>
         </Card>
+
+        <CallerDailyPerformanceCard calls={calls} reminders={reminders} />
       </div>
     );
   }
@@ -767,6 +770,14 @@ export default function OverviewView() {
 
       <CallerAttendanceSection
         isPrivileged={state.session?.role === 'Admin' || state.session?.role === 'Developer'}
+      />
+
+      <AdminDailyPerformanceSection
+        employees={employees}
+        calls={rawCalls}
+        reminders={reminders}
+        companyFilter={companyFilter}
+        onInspectCaller={setActiveCallerModal}
       />
 
       {/* Consolidated Organisation & Caller-Wise Call Analytics (Date-Filtered IST) */}
@@ -1404,6 +1415,8 @@ export default function OverviewView() {
             </div>
           </div>
         </Card>
+
+        <CallerDailyPerformanceCard calls={calls} reminders={reminders} />
       </div>
     );
   }

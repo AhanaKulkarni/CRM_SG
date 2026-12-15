@@ -189,11 +189,50 @@ export async function DELETE(
   }
 
   try {
-    if (user.role === 'Caller' && params.collection === 'leads') {
-      return NextResponse.json(
-        { error: 'Forbidden: Callers cannot delete leads.' },
-        { status: 403 }
-      );
+    if (params.collection === 'leads') {
+      if (user.role !== 'Admin' && user.role !== 'Developer') {
+        return NextResponse.json(
+          { error: 'Forbidden: Only Admin or Developer can delete leads.' },
+          { status: 403 }
+        );
+      }
+      const existingLead = await dbRepo.find('leads', (l: any) => l.id === params.id);
+      if (!existingLead) {
+        return NextResponse.json({ error: 'Lead not found' }, { status: 404 });
+      }
+      const url = new URL(request.url);
+      const permanent = url.searchParams.get('permanent') === 'true';
+      if (permanent) {
+        if (!existingLead.deletedAt) {
+          return NextResponse.json(
+            { error: 'Lead must be moved to Trash before permanent deletion.' },
+            { status: 400 }
+          );
+        }
+        const ok = await dbRepo.delete('leads', params.id);
+        if (!ok) return NextResponse.json({ error: 'Lead not found' }, { status: 404 });
+        await dbRepo.insert('activityLogs', {
+          who: user.name,
+          what: 'permanently deleted lead',
+          target: existingLead.name || existingLead.company || params.id,
+          type: 'leads',
+          time: new Date().toISOString(),
+        });
+        return NextResponse.json({ success: true, mode: 'permanent' });
+      }
+      const nowIso = new Date().toISOString();
+      await dbRepo.update('leads', params.id, {
+        deletedAt: nowIso,
+        deletedBy: user.name,
+      });
+      await dbRepo.insert('activityLogs', {
+        who: user.name,
+        what: 'moved lead to Trash',
+        target: existingLead.name || existingLead.company || params.id,
+        type: 'leads',
+        time: nowIso,
+      });
+      return NextResponse.json({ success: true, mode: 'soft', deletedAt: nowIso });
     }
     if (params.collection === 'notes') {
       const existingNote = await dbRepo.find('notes', (n: any) => n.id === params.id);

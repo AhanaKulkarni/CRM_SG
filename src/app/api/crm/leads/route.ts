@@ -56,6 +56,13 @@ export async function GET(request: Request) {
     const dateFrom = (searchParams.get('dateFrom') || '').trim();
     const dateTo = (searchParams.get('dateTo') || '').trim();
     const search = (searchParams.get('search') || '').trim().toLowerCase();
+    const junkFilter = (searchParams.get('junkFilter') || '').trim();
+    const includeDeleted = (searchParams.get('includeDeleted') || '').trim();
+    const idsOnly = searchParams.get('idsOnly') === 'true';
+
+    if (includeDeleted === 'only' && user.role !== 'Admin' && user.role !== 'Developer') {
+      return NextResponse.json({ error: 'Forbidden: Trash is accessible only to Admin and Developer.' }, { status: 403 });
+    }
 
     const [allLeads, employees, authorisedUsers] = await Promise.all([
       dbRepo.get('leads'),
@@ -68,7 +75,9 @@ export async function GET(request: Request) {
       ...(employees || []),
     ]);
 
-    let permitted = (allLeads || []) as any[];
+    let permitted = ((allLeads || []) as any[]).filter((l) =>
+      includeDeleted === 'only' ? Boolean(l.deletedAt) : !l.deletedAt
+    );
     if (user.role === 'Caller') {
       permitted = permitted.filter(
         (l) =>
@@ -112,7 +121,58 @@ export async function GET(request: Request) {
       statuses: Array.from(new Set(permitted.map((l: any) => l.status).filter(Boolean))),
     };
 
+    // Build duplicate phone/email frequency maps for junkFilter when requested
+    const phoneCounts = new Map<string, number>();
+    const emailCounts = new Map<string, number>();
+    if (junkFilter === 'duplicate' || junkFilter === 'any_junk') {
+      for (const l of permitted) {
+        const pd = String(l.phone || '').replace(/\D/g, '').slice(-10);
+        if (pd.length === 10) phoneCounts.set(pd, (phoneCounts.get(pd) || 0) + 1);
+        const em = String(l.email || '').trim().toLowerCase();
+        if (em) emailCounts.set(em, (emailCounts.get(em) || 0) + 1);
+      }
+    }
+
     const filtered = permitted.filter((l: any) => {
+      if (junkFilter) {
+        const rawName = String(l.name || '').trim();
+        const nameLower = rawName.toLowerCase();
+        const isMissingName =
+          !rawName ||
+          nameLower === '?' ||
+          nameLower === 'brainneti' ||
+          nameLower === 'brain neti' ||
+          nameLower === 'startappguru' ||
+          nameLower === 'name not provided';
+        const rawPhone = String(l.phone || '').trim();
+        const digits = rawPhone.replace(/\D/g, '');
+        const isMissingPhone = !rawPhone || l.status === 'Missing Phone';
+        const isInvalidPhone =
+          Boolean(rawPhone) &&
+          (digits.length < 10 || digits.length > 15 || /^(\d)\1+$/.test(digits));
+        const pd10 = digits.slice(-10);
+        const em = String(l.email || '').trim().toLowerCase();
+        const isDuplicate =
+          (pd10.length === 10 && (phoneCounts.get(pd10) || 0) > 1) ||
+          (Boolean(em) && (emailCounts.get(em) || 0) > 1);
+        const isIncomplete =
+          isMissingName || isMissingPhone || isInvalidPhone || (!em && !String(l.city || '').trim());
+
+        if (junkFilter === 'missing_name' && !isMissingName) return false;
+        if (junkFilter === 'missing_phone' && !isMissingPhone) return false;
+        if (junkFilter === 'invalid_phone' && !isInvalidPhone) return false;
+        if (junkFilter === 'duplicate' && !isDuplicate) return false;
+        if (junkFilter === 'incomplete' && !isIncomplete) return false;
+        if (
+          junkFilter === 'any_junk' &&
+          !isMissingName &&
+          !isMissingPhone &&
+          !isInvalidPhone &&
+          !isDuplicate
+        ) {
+          return false;
+        }
+      }
       if (company) {
         const op = String(l.operationalCompany || '').trim().toLowerCase();
         if (company === 'Needs Review') {
@@ -190,6 +250,12 @@ export async function GET(request: Request) {
     });
 
     const total = filtered.length;
+    if (idsOnly) {
+      return NextResponse.json(
+        { ids: filtered.map((l: any) => l.id), total },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(Math.max(1, Number.isFinite(pageRaw) ? pageRaw : 1), totalPages);
     const start = (page - 1) * pageSize;
