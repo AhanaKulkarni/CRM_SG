@@ -583,7 +583,7 @@ export function LeadsView() {
         const displayName = isCompanyAsName ? '' : rawName;
         const businessName = l.operationalCompany || l.company || 'Direct Lead';
         return (
-          <div className="flex items-center gap-3 min-w-[180px]">
+          <div className="flex items-center gap-2.5 min-w-[170px] max-w-[230px]">
             <Avatar name={displayName} size={30} />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
