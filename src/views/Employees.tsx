@@ -148,16 +148,27 @@ export default function EmployeesView() {
     }
     return out;
   })();
-  const activeCount = employees.filter((e: any) => e.status === 'Active').length;
-  const onLeaveCount = employees.filter((e: any) => e.status === 'On Leave').length;
+  const callerList = employees.filter(
+    (e: any) => e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller')
+  );
+  const activeCount = callerList.filter((e: any) => e.status === 'Active').length;
+  const onLeaveCount = callerList.filter((e: any) => e.status === 'On Leave').length;
   const avgAttendance =
-    employees.length > 0
+    callerList.length > 0
       ? Math.round(
-          employees.reduce((a: number, e: any) => a + Number(e.attendance || 95), 0) / employees.length
+          callerList.reduce((a: number, e: any) => a + Number(e.attendance || 95), 0) / callerList.length
         )
       : 100;
 
-  const list = employees.filter(
+  const [roleView, setRoleView] = useState<'Caller' | 'Admin' | 'ALL'>('Caller');
+  const roleFilteredEmployees = employees.filter((e: any) =>
+    roleView === 'ALL'
+      ? true
+      : roleView === 'Caller'
+        ? e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller')
+        : e.role === 'Admin' || e.role === 'Developer'
+  );
+  const list = roleFilteredEmployees.filter(
     (e: any) =>
       (dept === 'All' || e.dept === dept) &&
       (!q || `${e.name} ${e.designation} ${e.email}`.toLowerCase().includes(q.toLowerCase()))
@@ -305,13 +316,34 @@ export default function EmployeesView() {
       )}
 
       {tab === 'Table' && (
-        <CrudTable
-          testid="employees"
-          collection="employees"
-          rows={employees}
-          entity="Employee"
-          addLabel="Add employee"
-          fields={FIELDS.employees()}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {([
+              { id: 'Caller', label: `Callers (${callerList.length})` },
+              { id: 'Admin', label: `Admins (${employees.length - callerList.length})` },
+              { id: 'ALL', label: `All (${employees.length})` },
+            ] as const).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setRoleView(r.id)}
+                data-testid={`employees-role-tab-${r.id.toLowerCase()}`}
+                className={cn(
+                  'px-3 py-1.5 rounded-xl text-xs font-semibold transition-all',
+                  roleView === r.id ? 'bg-brand text-white shadow-sm' : 'neu-btn text-[#5B6478]'
+                )}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <CrudTable
+            testid="employees"
+            collection="employees"
+            rows={roleFilteredEmployees}
+            entity="Employee"
+            addLabel="Add employee"
+            fields={FIELDS.employees()}
           defaults={{
             status: 'Active',
             attendance: 95,
@@ -344,6 +376,7 @@ export default function EmployeesView() {
             { key: 'email', label: 'Email' },
           ]}
         />
+        </div>
       )}
 
       {tab === 'Roles & Permissions' && (

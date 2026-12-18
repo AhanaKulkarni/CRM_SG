@@ -173,7 +173,7 @@ export async function GET(request: Request) {
           return false;
         }
       }
-      if (company) {
+      if (company && user.role !== 'Caller') {
         const op = String(l.operationalCompany || '').trim().toLowerCase();
         if (company === 'Needs Review') {
           if (op) return false;

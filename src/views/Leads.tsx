@@ -437,10 +437,11 @@ export function LeadsView() {
 
   const callerOptions = useMemo<string[]>(() => {
     const empNames: string[] = (state.employees || [])
+      .filter((e: any) => e.role === 'Caller' || String(e?.email || '').toLowerCase().startsWith('caller'))
       .map((e: any) => String(e?.name || '').trim())
       .filter(Boolean);
     return Array.from(
-      new Set<string>(empNames.length ? empNames : ['Caller 1', 'Caller 2', 'Caller 3', 'Workspace Admin'])
+      new Set<string>(empNames.length ? empNames : ['Caller 1', 'Caller 2', 'Caller 3'])
     );
   }, [state.employees]);
 
@@ -637,7 +638,7 @@ export function LeadsView() {
       qs.set('page', String(leadPage));
       qs.set('pageSize', String(leadPageSize));
       if (leadSearch.trim()) qs.set('search', leadSearch.trim());
-      if (leadFilters.operationalCompany) qs.set('company', leadFilters.operationalCompany);
+      if (leadFilters.operationalCompany && !isCaller) qs.set('company', leadFilters.operationalCompany);
       if (leadFilters.campaignName) qs.set('campaign', leadFilters.campaignName);
       if (leadFilters.city) qs.set('location', leadFilters.city);
       if (leadFilters.category) qs.set('category', leadFilters.category);
@@ -674,7 +675,7 @@ export function LeadsView() {
     try {
       const qs = new URLSearchParams();
       if (leadSearch.trim()) qs.set('search', leadSearch.trim());
-      if (leadFilters.operationalCompany) qs.set('company', leadFilters.operationalCompany);
+      if (leadFilters.operationalCompany && !isCaller) qs.set('company', leadFilters.operationalCompany);
       if (leadFilters.campaignName) qs.set('campaign', leadFilters.campaignName);
       if (leadFilters.city) qs.set('location', leadFilters.city);
       if (leadFilters.category) qs.set('category', leadFilters.category);

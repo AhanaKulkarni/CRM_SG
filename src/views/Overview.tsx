@@ -211,7 +211,10 @@ export default function OverviewView() {
   const pipelineValue = leads.reduce((a: number, l: any) => a + Number(l.value || 0), 0);
   const revenueTotal = paidInvoices.reduce((a: number, i: any) => a + invTotal(i), 0);
 
-  const activeEmployees = employees.filter((e: any) => e.status === 'Active').length;
+  const callerEmployees = employees.filter(
+    (e: any) => e.role === 'Caller' || String(e.email || '').toLowerCase().startsWith('caller')
+  );
+  const activeEmployees = callerEmployees.filter((e: any) => e.status === 'Active').length;
   const completedTasks = tasks.filter((t: any) => ['Done', 'Completed'].includes(t.status)).length;
   const taskCompRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) + '%' : '0%';
 
@@ -534,10 +537,10 @@ export default function OverviewView() {
         />
         <Stat
           testid="stat-active-employees"
-          label="Active Employees"
+          label="Active Callers"
           value={activeEmployees.toString()}
           icon={Briefcase}
-          hint="team members"
+          hint="telecalling agents"
         />
         <Stat
           testid="stat-tasks-completed"

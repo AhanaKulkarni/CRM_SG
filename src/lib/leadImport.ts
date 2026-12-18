@@ -401,6 +401,13 @@ export function normalizePhoneKey(phone: string = ''): string {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
+function normalizeWorkspaceKey(lead: any): string {
+  const raw = String(lead?.operationalCompany || lead?.company || '').trim().toLowerCase();
+  if (raw.includes('brainneti')) return 'brainneti';
+  if (raw.includes('startappguru')) return 'startappguru';
+  return '';
+}
+
 export class LeadDuplicateIndex {
   private byPhone = new Map<string, any>();
   private byEmail = new Map<string, any>();
@@ -411,27 +418,56 @@ export class LeadDuplicateIndex {
   }
 
   add(lead: any) {
+    const ws = normalizeWorkspaceKey(lead);
     const p = normalizePhoneKey(lead?.phone);
-    if (p && !this.byPhone.has(p)) this.byPhone.set(p, lead);
+    if (p) {
+      const pKey = ws ? `${ws}|${p}` : p;
+      if (!this.byPhone.has(pKey)) this.byPhone.set(pKey, lead);
+      if (!this.byPhone.has(p)) this.byPhone.set(p, lead);
+    }
     const e = String(lead?.email || '').trim().toLowerCase();
-    if (e && !this.byEmail.has(e)) this.byEmail.set(e, lead);
+    if (e) {
+      const eKey = ws ? `${ws}|${e}` : e;
+      if (!this.byEmail.has(eKey)) this.byEmail.set(eKey, lead);
+      if (!this.byEmail.has(e)) this.byEmail.set(e, lead);
+    }
     const n = String(lead?.name || '').trim().toLowerCase();
     const c = String(lead?.company || '').trim().toLowerCase();
     if (n && c && n !== 'direct lead' && c !== 'direct lead' && !p && !e) {
-      const key = `${n}|${c}`;
+      const key = ws ? `${ws}|${n}|${c}` : `${n}|${c}`;
       if (!this.byNameCompany.has(key)) this.byNameCompany.set(key, lead);
     }
   }
 
   findMatch(lead: any): { matched: any; by: 'phone' | 'email' | 'name_company' } | null {
+    const ws = normalizeWorkspaceKey(lead);
     const p = normalizePhoneKey(lead?.phone);
-    if (p && this.byPhone.has(p)) return { matched: this.byPhone.get(p), by: 'phone' };
+    if (p) {
+      if (ws) {
+        const scoped = this.byPhone.get(`${ws}|${p}`);
+        if (scoped) return { matched: scoped, by: 'phone' };
+        // Do not auto-flag cross-company duplicates if the existing lead explicitly belongs to the OTHER workspace
+        const global = this.byPhone.get(p);
+        if (global && !normalizeWorkspaceKey(global)) return { matched: global, by: 'phone' };
+      } else if (this.byPhone.has(p)) {
+        return { matched: this.byPhone.get(p), by: 'phone' };
+      }
+    }
     const e = String(lead?.email || '').trim().toLowerCase();
-    if (e && this.byEmail.has(e)) return { matched: this.byEmail.get(e), by: 'email' };
+    if (e) {
+      if (ws) {
+        const scoped = this.byEmail.get(`${ws}|${e}`);
+        if (scoped) return { matched: scoped, by: 'email' };
+        const global = this.byEmail.get(e);
+        if (global && !normalizeWorkspaceKey(global)) return { matched: global, by: 'email' };
+      } else if (this.byEmail.has(e)) {
+        return { matched: this.byEmail.get(e), by: 'email' };
+      }
+    }
     const n = String(lead?.name || '').trim().toLowerCase();
     const c = String(lead?.company || '').trim().toLowerCase();
     if (!p && !e && n && c && n !== 'direct lead' && c !== 'direct lead') {
-      const key = `${n}|${c}`;
+      const key = ws ? `${ws}|${n}|${c}` : `${n}|${c}`;
       if (this.byNameCompany.has(key)) return { matched: this.byNameCompany.get(key), by: 'name_company' };
     }
     return null;
