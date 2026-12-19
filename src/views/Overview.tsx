@@ -455,7 +455,60 @@ export default function OverviewView() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-testid="overview-root" data-workspace={companyFilter}>
+      {/* Distinct Company Workspace Identity Banner */}
+      <div
+        data-testid="workspace-identity-banner"
+        className={cn(
+          'rounded-2xl px-4 py-3 border flex flex-wrap items-center justify-between gap-3 transition-colors',
+          companyFilter === 'BrainNeti'
+            ? 'bg-gradient-to-r from-[#0F766E]/12 via-[#14B8A6]/8 to-white border-[#0F766E]/25'
+            : companyFilter === 'StartAppGuru'
+              ? 'bg-gradient-to-r from-[#1D4ED8]/12 via-[#0EA5E9]/8 to-white border-[#1D4ED8]/25'
+              : 'bg-gradient-to-r from-[#171C2C]/8 via-[#EEF1F6] to-white border-[#E1E5ED]'
+        )}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span
+            className="w-9 h-9 rounded-xl text-white text-sm font-bold flex items-center justify-center shrink-0 shadow-sm"
+            style={{
+              background:
+                companyFilter === 'BrainNeti'
+                  ? '#0F766E'
+                  : companyFilter === 'StartAppGuru'
+                    ? '#1D4ED8'
+                    : '#171C2C',
+            }}
+          >
+            {companyFilter === 'BrainNeti' ? 'BN' : companyFilter === 'StartAppGuru' ? 'SG' : 'AX'}
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-[#1C2433]">
+                {companyFilter === 'BrainNeti'
+                  ? 'BrainNeti Workspace'
+                  : companyFilter === 'StartAppGuru'
+                    ? 'StartAppGuru Workspace'
+                    : 'AetherX Executive Control Centre'}
+              </span>
+              <Badge tone={companyFilter === 'BrainNeti' ? 'info' : companyFilter === 'StartAppGuru' ? 'brand' : 'neutral'}>
+                {companyFilter === 'ALL' ? 'All Companies' : companyFilter}
+              </Badge>
+            </div>
+            <p className="text-[11px] text-[#64748B] truncate">
+              {companyFilter === 'BrainNeti'
+                ? 'Isolated BrainNeti leads, campaigns, callers, calls & follow-ups'
+                : companyFilter === 'StartAppGuru'
+                  ? 'Isolated StartAppGuru leads, campaigns, caller, calls & follow-ups'
+                  : 'Consolidated cross-company visibility across BrainNeti & StartAppGuru'}
+            </p>
+          </div>
+        </div>
+        <div className="text-[11px] text-[#64748B] tabular-nums">
+          {totalLeads.toLocaleString('en-IN')} leads · {calls.length.toLocaleString('en-IN')} calls
+        </div>
+      </div>
+
       <PageHeader
         title={`Good ${greeting}, ${userName}`}
         subtitle={`${companyFilter === 'BrainNeti' ? 'BrainNeti Workspace · Operations & Calling' : companyFilter === 'StartAppGuru' ? 'StartAppGuru Workspace · Operations & Calling' : 'Real-time overview across BrainNeti & StartAppGuru'}${state.lastSyncAt ? ` · Synced ${new Date(state.lastSyncAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST` : ''}`}
@@ -909,6 +962,18 @@ export default function OverviewView() {
               <p className="text-[10px] uppercase tracking-wider text-[#778196]">Avg Talk</p>
               <p className="text-base font-bold tabular-nums text-[#1C2433] mt-0.5" data-testid="admin-avg-talk">
                 {formatTalkDuration(callMetrics.avgTalkSeconds)}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Qualifying (&gt;90s)</p>
+              <p className="text-base font-bold tabular-nums text-[#26A879] mt-0.5" data-testid="admin-qualifying-calls">
+                {callMetrics.qualifyingCalls}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl neu-surface">
+              <p className="text-[10px] uppercase tracking-wider text-[#778196]">Short (≤90s)</p>
+              <p className="text-base font-bold tabular-nums text-[#E7A23A] mt-0.5" data-testid="admin-short-calls">
+                {callMetrics.nonQualifyingConnectedCalls}
               </p>
             </div>
           </div>
