@@ -125,8 +125,8 @@ export async function GET(request: Request) {
             .map((l: any) => l.city || l.state || l.country)
             .filter((v: any) => Boolean(v && String(v).trim()))
         )
-      ),
-      categories: Array.from(new Set(permitted.map((l: any) => getLeadCategory(l)).filter(Boolean))),
+      ).slice(0, 150),
+      categories: Array.from(new Set(permitted.map((l: any) => getLeadCategory(l)).filter(Boolean))).slice(0, 150),
       owners: ['Unassigned', ...callerOptions],
       sources: Array.from(new Set(permitted.map((l: any) => l.source).filter(Boolean))),
       statuses: Array.from(new Set(permitted.map((l: any) => l.status).filter(Boolean))),

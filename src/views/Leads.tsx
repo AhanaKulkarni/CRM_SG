@@ -746,9 +746,12 @@ export function LeadsView() {
     const nextUrl = queryStr ? `/app/leads?${queryStr}` : '/app/leads';
     if (typeof window !== 'undefined') {
       window.sessionStorage.setItem('aetherx_leads_return_url', nextUrl);
+      const currentUrl = window.location.pathname + window.location.search;
+      if (nextUrl !== currentUrl) {
+        router.replace(nextUrl, { scroll: false });
+      }
     }
-    router.replace(nextUrl, { scroll: false });
-  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, assignedFrom, assignedTo, junkFilter, router]);
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, assignedFrom, assignedTo, junkFilter]);
 
   // Restore saved scroll position when returning to the Leads list after items render
   useEffect(() => {
