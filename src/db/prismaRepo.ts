@@ -149,6 +149,16 @@ export const prismaRepo = {
     return delegate.findFirst({ where });
   },
 
+  async findById(collection: string, id: string): Promise<any | null> {
+    await ensurePostgresSeeded();
+    const delegate = getDelegate(collection);
+    try {
+      return await delegate.findUnique({ where: { id } });
+    } catch {
+      return null;
+    }
+  },
+
   async insert(collection: string, item: any): Promise<any> {
     await ensurePostgresSeeded();
     const delegate = getDelegate(collection);
@@ -198,7 +208,7 @@ export const prismaRepo = {
     }
   },
 
-  async getAll(): Promise<Record<string, any[]>> {
+  async getAll(): Promise<Record<string, any>> {
     await ensurePostgresSeeded();
     const [
       organisations,
@@ -224,15 +234,19 @@ export const prismaRepo = {
       integrations,
       activityLogs,
       enquiries,
-      subscriptions,
+      subscription,
       billingHistory,
       formFields,
+      deletedLeadsCount,
     ] = await Promise.all([
       prisma.organisation.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.authorisedUser.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.organisationSettings.findMany(),
       prisma.employee.findMany({ orderBy: { createdAt: 'asc' } }),
-      prisma.lead.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.lead.findMany({
+        where: { OR: [{ deletedAt: null }, { deletedAt: '' }] },
+        orderBy: { createdAt: 'desc' },
+      }),
       prisma.customer.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.task.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.todo.findMany({ orderBy: { createdAt: 'desc' } }),
@@ -240,7 +254,46 @@ export const prismaRepo = {
       prisma.reminder.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.notification.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
       prisma.marketingCampaign.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.callLog.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.callLog.findMany({
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          orgId: true,
+          providerCallId: true,
+          bLegCallUuid: true,
+          provider: true,
+          employeeId: true,
+          leadId: true,
+          customerId: true,
+          callerId: true,
+          contact: true,
+          company: true,
+          operationalCompany: true,
+          campaignId: true,
+          phone: true,
+          agent: true,
+          direction: true,
+          technicalResult: true,
+          disposition: true,
+          duration: true,
+          startTime: true,
+          answeredTime: true,
+          endTime: true,
+          timestamp: true,
+          providerRecordingUrl: true,
+          recordingUrl: true,
+          recordingId: true,
+          recordingFormat: true,
+          recordingTimestamp: true,
+          recordingDuration: true,
+          recordingStatus: true,
+          date: true,
+          followUp: true,
+          notes: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
       prisma.note.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.invoice.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.chatChannel.findMany({ orderBy: { createdAt: 'asc' } }),
@@ -254,6 +307,7 @@ export const prismaRepo = {
       prisma.subscription.findMany(),
       prisma.billingHistory.findMany({ orderBy: { createdAt: 'desc' } }),
       prisma.formField.findMany({ orderBy: { createdAt: 'asc' } }),
+      prisma.lead.count({ where: { deletedAt: { not: '' }, NOT: { deletedAt: null } } }),
     ]);
 
     return {
@@ -280,9 +334,10 @@ export const prismaRepo = {
       integrations,
       activityLogs,
       enquiries,
-      subscriptions,
+      subscriptions: subscription,
       billingHistory,
       formFields,
+      deletedLeadsCount,
     };
   },
 

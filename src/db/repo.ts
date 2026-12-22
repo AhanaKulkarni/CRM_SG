@@ -27,6 +27,12 @@ export const dbRepo = {
     return list.find(predicate) || null;
   },
 
+  async findById(collection: string, id: string): Promise<any | null> {
+    if (assertDbBackend() === 'postgres') return prismaRepo.findById(collection, id);
+    const list = localDb.get(collection);
+    return list.find((x: any) => x.id === id) || null;
+  },
+
   async filter(collection: string, predicate: (item: any) => boolean): Promise<any[]> {
     const list = await this.get(collection);
     return list.filter(predicate);
@@ -52,7 +58,7 @@ export const dbRepo = {
     return localDb.delete(collection, id);
   },
 
-  async getAll(): Promise<Record<string, any[]>> {
+  async getAll(): Promise<Record<string, any>> {
     if (assertDbBackend() === 'postgres') return prismaRepo.getAll();
     return localDb.getAll();
   },

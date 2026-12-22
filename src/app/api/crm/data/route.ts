@@ -68,7 +68,11 @@ export async function GET() {
   const callerCompany = resolveUserOperationalCompany(user, [...(all.authorisedUsers || []), ...(all.employees || [])]);
 
   const activeLeads = (all.leads || []).filter((l: any) => !l.deletedAt);
-  const deletedLeadsCount = isCaller ? 0 : (all.leads || []).filter((l: any) => Boolean(l.deletedAt)).length;
+  const deletedLeadsCount = isCaller
+    ? 0
+    : typeof (all as any).deletedLeadsCount === 'number'
+      ? (all as any).deletedLeadsCount
+      : (all.leads || []).filter((l: any) => Boolean(l.deletedAt)).length;
 
   // Strict caller scoping: Callers see ONLY leads explicitly assigned to them AND matching their operational company
   const scopedLeads = isCaller

@@ -58,9 +58,11 @@ export async function PUT(
   try {
     const patch = await request.json();
     if (user.role === 'Caller' && params.collection === 'leads') {
-      const existing = await dbRepo.find('leads', (l: any) => l.id === params.id);
-      const employees = (await dbRepo.get('employees')) || [];
-      if (!existing || !isLeadOwnedByUser(existing, user, employees)) {
+      const [existing, employees] = await Promise.all([
+        dbRepo.findById('leads', params.id),
+        dbRepo.get('employees'),
+      ]);
+      if (!existing || !isLeadOwnedByUser(existing, user, employees || [])) {
         return NextResponse.json(
           { error: 'Forbidden: You can only update leads assigned to you.' },
           { status: 403 }
@@ -76,7 +78,7 @@ export async function PUT(
       params.collection === 'notes' ||
       params.collection === 'leads'
     ) {
-      prevRecord = await dbRepo.find(colKey, (r: any) => r.id === params.id);
+      prevRecord = await dbRepo.findById(colKey, params.id);
     }
     if (params.collection === 'leads' && prevRecord && patch.owner !== undefined && patch.owner !== prevRecord.owner) {
       const nowIso = new Date().toISOString();
@@ -221,7 +223,7 @@ export async function DELETE(
           { status: 403 }
         );
       }
-      const existingLead = await dbRepo.find('leads', (l: any) => l.id === params.id);
+      const existingLead = await dbRepo.findById('leads', params.id);
       if (!existingLead) {
         return NextResponse.json({ error: 'Lead not found' }, { status: 404 });
       }
@@ -260,7 +262,7 @@ export async function DELETE(
       return NextResponse.json({ success: true, mode: 'soft', deletedAt: nowIso });
     }
     if (params.collection === 'notes') {
-      const existingNote = await dbRepo.find('notes', (n: any) => n.id === params.id);
+      const existingNote = await dbRepo.findById('notes', params.id);
       if (!existingNote) {
         return NextResponse.json({ error: 'Note not found' }, { status: 404 });
       }

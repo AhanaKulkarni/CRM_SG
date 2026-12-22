@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
+import { prisma, isPostgresConfigured } from '@/lib/prisma';
 import {
   isLeadOwnedByUser,
   isRecordAllowedForCallerCompany,
@@ -67,7 +68,15 @@ export async function GET(request: Request) {
     }
 
     const [allLeads, employees, authorisedUsers] = await Promise.all([
-      dbRepo.get('leads'),
+      isPostgresConfigured()
+        ? prisma.lead.findMany({
+            where:
+              includeDeleted === 'only'
+                ? { deletedAt: { not: '' }, NOT: { deletedAt: null } }
+                : { OR: [{ deletedAt: null }, { deletedAt: '' }] },
+            orderBy: { createdAt: 'desc' },
+          })
+        : dbRepo.get('leads'),
       dbRepo.get('employees'),
       dbRepo.get('authorisedUsers'),
     ]);
