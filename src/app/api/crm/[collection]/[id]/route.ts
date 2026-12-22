@@ -70,8 +70,33 @@ export async function PUT(
       delete patch.assignmentHistory;
     }
     let prevRecord: any = null;
-    if (params.collection === 'employees' || params.collection === 'users' || params.collection === 'notes') {
+    if (
+      params.collection === 'employees' ||
+      params.collection === 'users' ||
+      params.collection === 'notes' ||
+      params.collection === 'leads'
+    ) {
       prevRecord = await dbRepo.find(colKey, (r: any) => r.id === params.id);
+    }
+    if (params.collection === 'leads' && prevRecord && patch.owner !== undefined && patch.owner !== prevRecord.owner) {
+      const nowIso = new Date().toISOString();
+      const prevOwner = prevRecord.owner || 'Unassigned';
+      const nextOwner = String(patch.owner || '').trim() || 'Unassigned';
+      const prevHist = Array.isArray(prevRecord.assignmentHistory) ? prevRecord.assignmentHistory : [];
+      patch.assignedAt = nowIso;
+      patch.assignmentHistory = [
+        {
+          from: prevOwner,
+          to: nextOwner,
+          assigned_by: user.name,
+          assigned_to: nextOwner,
+          company_id: prevRecord.operationalCompany || '',
+          assigned_at: nowIso,
+          at: nowIso,
+          by: user.name,
+        },
+        ...prevHist,
+      ];
     }
     if (params.collection === 'notes') {
       if (!prevRecord) {

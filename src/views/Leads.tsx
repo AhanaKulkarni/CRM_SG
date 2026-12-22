@@ -214,6 +214,8 @@ export function LeadsView() {
   }, [store.workspace]);
   const [dateFrom, setDateFrom] = useState<string>(() => searchParams.get('dateFrom') || '');
   const [dateTo, setDateTo] = useState<string>(() => searchParams.get('dateTo') || '');
+  const [assignedFrom, setAssignedFrom] = useState<string>(() => searchParams.get('assignedFrom') || '');
+  const [assignedTo, setAssignedTo] = useState<string>(() => searchParams.get('assignedTo') || '');
   const [junkFilter, setJunkFilter] = useState<string>(() => searchParams.get('junkFilter') || '');
   const [serverItems, setServerItems] = useState<any[] | null>(null);
   const [serverTotal, setServerTotal] = useState<number>(0);
@@ -649,6 +651,8 @@ export function LeadsView() {
       if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
       if (dateFrom) qs.set('dateFrom', dateFrom);
       if (dateTo) qs.set('dateTo', dateTo);
+      if (assignedFrom) qs.set('assignedFrom', assignedFrom);
+      if (assignedTo) qs.set('assignedTo', assignedTo);
       if (junkFilter) qs.set('junkFilter', junkFilter);
 
       const res = await fetch(`/api/crm/leads?${qs.toString()}`, {
@@ -669,7 +673,7 @@ export function LeadsView() {
     } finally {
       if (!ctrl.signal.aborted) setLeadsLoading(false);
     }
-  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, junkFilter, reloadTick]);
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, assignedFrom, assignedTo, junkFilter, reloadTick]);
 
   const selectAllFilteredFromServer = async () => {
     try {
@@ -686,6 +690,8 @@ export function LeadsView() {
       if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
       if (dateFrom) qs.set('dateFrom', dateFrom);
       if (dateTo) qs.set('dateTo', dateTo);
+      if (assignedFrom) qs.set('assignedFrom', assignedFrom);
+      if (assignedTo) qs.set('assignedTo', assignedTo);
       if (junkFilter) qs.set('junkFilter', junkFilter);
       qs.set('idsOnly', 'true');
       const res = await fetch(`/api/crm/leads?${qs.toString()}`, { cache: 'no-store' });
@@ -733,13 +739,15 @@ export function LeadsView() {
     if (leadFilters.assignedState) qs.set('assignedState', leadFilters.assignedState);
     if (dateFrom) qs.set('dateFrom', dateFrom);
     if (dateTo) qs.set('dateTo', dateTo);
+    if (assignedFrom) qs.set('assignedFrom', assignedFrom);
+    if (assignedTo) qs.set('assignedTo', assignedTo);
     if (junkFilter) qs.set('junkFilter', junkFilter);
     const queryStr = qs.toString();
     router.replace(queryStr ? `/app/leads?${queryStr}` : '/app/leads', { scroll: false });
-  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, junkFilter, router]);
+  }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, assignedFrom, assignedTo, junkFilter, router]);
 
   const hasAnyLeadFilter = Boolean(
-    leadSearch.trim() || Object.values(leadFilters).some(Boolean) || dateFrom || dateTo || junkFilter
+    leadSearch.trim() || Object.values(leadFilters).some(Boolean) || dateFrom || dateTo || assignedFrom || assignedTo || junkFilter
   );
 
   const clearAllLeadFilters = () => {
@@ -757,6 +765,8 @@ export function LeadsView() {
     });
     setDateFrom('');
     setDateTo('');
+    setAssignedFrom('');
+    setAssignedTo('');
     setJunkFilter('');
     setLeadPage(1);
   };
@@ -837,6 +847,15 @@ export function LeadsView() {
       render: (l: any) => (
         <span className={l.owner ? 'text-xs font-medium text-[#1C2433]' : 'text-xs text-[#778196]'}>
           {l.owner || 'Unassigned'}
+        </span>
+      ),
+    },
+    {
+      key: 'assignedAt',
+      label: 'Assigned At (IST)',
+      render: (l: any) => (
+        <span className="text-xs text-[#5B6478] tabular-nums whitespace-nowrap">
+          {l.assignedAt ? formatIstDateTime(l.assignedAt) : '—'}
         </span>
       ),
     },
@@ -1056,16 +1075,41 @@ export function LeadsView() {
                     }}
                   />
                   {isAdminOrDev && (
-                    <select
-                      aria-label="Filter junk or incomplete leads"
-                      data-testid="leads-filter-junk"
-                      className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
-                      value={junkFilter}
-                      onChange={(e) => {
-                        setJunkFilter(e.target.value);
-                        setLeadPage(1);
-                      }}
-                    >
+                    <>
+                      <span className="text-[11px] text-[#778196] ml-1">Assigned:</span>
+                      <input
+                        type="date"
+                        aria-label="Assigned from date"
+                        data-testid="leads-filter-assignedFrom"
+                        className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                        value={assignedFrom}
+                        onChange={(e) => {
+                          setAssignedFrom(e.target.value);
+                          setLeadPage(1);
+                        }}
+                      />
+                      <span className="text-[11px] text-[#778196]">to</span>
+                      <input
+                        type="date"
+                        aria-label="Assigned to date"
+                        data-testid="leads-filter-assignedTo"
+                        className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                        value={assignedTo}
+                        onChange={(e) => {
+                          setAssignedTo(e.target.value);
+                          setLeadPage(1);
+                        }}
+                      />
+                      <select
+                        aria-label="Filter junk or incomplete leads"
+                        data-testid="leads-filter-junk"
+                        className="h-9 rounded-xl neu-inset px-2.5 text-xs text-[#1C2433] outline-none"
+                        value={junkFilter}
+                        onChange={(e) => {
+                          setJunkFilter(e.target.value);
+                          setLeadPage(1);
+                        }}
+                      >
                       <option value="">All Lead Quality</option>
                       <option value="any_junk">Junk / Needs Cleanup</option>
                       <option value="missing_name">Missing Contact Name</option>
@@ -1074,6 +1118,7 @@ export function LeadsView() {
                       <option value="duplicate">Duplicate Phone / Email</option>
                       <option value="incomplete">Incomplete Info</option>
                     </select>
+                    </>
                   )}
                 </div>
               }
@@ -3812,16 +3857,21 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
                 onChange={(e) => {
                   const oldOwner = lead.owner || 'Unassigned';
                   const newOwner = e.target.value;
+                  const nowIso = new Date().toISOString();
                   const history = [
-                    ...(lead.assignmentHistory || []),
                     {
                       from: oldOwner,
-                      to: newOwner,
-                      at: new Date().toISOString(),
+                      to: newOwner || 'Unassigned',
+                      assigned_by: state.session?.name || 'Admin',
+                      assigned_to: newOwner || 'Unassigned',
+                      company_id: lead.operationalCompany || '',
+                      assigned_at: nowIso,
+                      at: nowIso,
                       by: state.session?.name || 'Admin',
                     },
+                    ...(lead.assignmentHistory || []),
                   ];
-                  store.update('leads', lead.id, { owner: newOwner, assignmentHistory: history });
+                  store.update('leads', lead.id, { owner: newOwner, assignedAt: nowIso, assignmentHistory: history });
                   store.notify('Lead reassigned', `${lead.name} assigned to ${newOwner}`, 'lead');
                   toast.success(`Assigned to ${newOwner || 'Unassigned'}`);
                 }}
@@ -3832,6 +3882,34 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
                 ))}
               </select>
             </label>
+
+            <div className="pt-3 border-t border-[#E1E5ED] space-y-1.5 text-xs" data-testid="lead-assignment-details">
+              <div className="flex justify-between gap-2">
+                <span className="text-[#778196]">Assigned At (IST)</span>
+                <span className="font-medium text-[#1C2433] tabular-nums">
+                  {lead.assignedAt ? formatIstDateTime(lead.assignedAt) : '—'}
+                </span>
+              </div>
+              {Array.isArray(lead.assignmentHistory) && lead.assignmentHistory.length > 0 && (
+                <div className="pt-2 space-y-1">
+                  <p className="text-[10px] uppercase tracking-wider text-[#778196] font-semibold">
+                    Assignment History ({lead.assignmentHistory.length})
+                  </p>
+                  <div className="max-h-28 overflow-y-auto space-y-1">
+                    {lead.assignmentHistory.slice(0, 5).map((h: any, idx: number) => (
+                      <div key={idx} className="text-[11px] bg-[#F5F6FA] px-2.5 py-1.5 rounded-lg flex justify-between gap-2">
+                        <span className="text-[#1C2433] truncate">
+                          {h.from || 'Unassigned'} → <strong>{h.assigned_to || h.to || 'Unassigned'}</strong> (by {h.assigned_by || h.by || 'Admin'})
+                        </span>
+                        <span className="text-[#778196] shrink-0 tabular-nums">
+                          {h.assigned_at || h.at ? formatIstDateTime(h.assigned_at || h.at) : '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {lead.notes && (
               <div className="pt-4 border-t border-[#E1E5ED]">

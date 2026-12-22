@@ -55,6 +55,8 @@ export async function GET(request: Request) {
     const location = (searchParams.get('location') || '').trim();
     const dateFrom = (searchParams.get('dateFrom') || '').trim();
     const dateTo = (searchParams.get('dateTo') || '').trim();
+    const assignedFrom = (searchParams.get('assignedFrom') || '').trim();
+    const assignedTo = (searchParams.get('assignedTo') || '').trim();
     const search = (searchParams.get('search') || '').trim().toLowerCase();
     const junkFilter = (searchParams.get('junkFilter') || '').trim();
     const includeDeleted = (searchParams.get('includeDeleted') || '').trim();
@@ -226,6 +228,14 @@ export async function GET(request: Request) {
         if (!leadDate) return false;
         if (dateFrom && leadDate < dateFrom) return false;
         if (dateTo && leadDate > dateTo) return false;
+      }
+
+      if (assignedFrom || assignedTo) {
+        if (!l.assignedAt) return false;
+        const assignedDate = toIstDateStr(l.assignedAt);
+        if (!assignedDate) return false;
+        if (assignedFrom && assignedDate < assignedFrom) return false;
+        if (assignedTo && assignedDate > assignedTo) return false;
       }
 
       if (search) {

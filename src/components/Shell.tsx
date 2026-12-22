@@ -634,10 +634,20 @@ function Topbar({ onMenu }: { onMenu: () => void }) {
             {(state.notifications || []).length === 0 ? (
               <p className="p-6 text-center text-xs text-[#778196]">No notifications</p>
             ) : (
-              state.notifications.slice(0, 7).map((n: any) => (
+              state.notifications.slice(0, 12).map((n: any) => (
                 <button
                   key={n.id}
-                  onClick={() => store.update('notifications', n.id, { read: true })}
+                  data-close
+                  data-testid={`notification-item-${n.id}`}
+                  onClick={() => {
+                    store.update('notifications', n.id, { read: true });
+                    if (n.targetUrl) {
+                      router.push(n.targetUrl);
+                    } else if (String(n.id || '').startsWith('notif-rem-')) {
+                      const rid = String(n.id).replace('notif-rem-', '');
+                      router.push(`/app/reminders?followup=${rid}`);
+                    }
+                  }}
                   className="w-full text-left flex gap-3 px-4 py-3 hover:bg-white/80 border-b border-[#E1E5ED]/60 last:border-0 transition-colors"
                 >
                   <span className={cn('mt-1.5 w-2 h-2 rounded-full shrink-0', n.read ? 'bg-transparent' : 'bg-brand')} />

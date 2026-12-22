@@ -154,13 +154,43 @@ export async function GET() {
       )
     : normalizedCalls;
 
-  const scopedNotifications = isCaller
+  const scopedReminders = isCaller
+    ? (all.reminders || []).filter(
+        (r: any) =>
+          (r.owner === callerName || !r.owner) &&
+          isRecordAllowedForCallerCompany(r.operationalCompany, callerCompany)
+      )
+    : all.reminders || [];
+
+  const reminderById = new Map<string, any>();
+  for (const r of all.reminders || []) {
+    if (r?.id) reminderById.set(r.id, r);
+  }
+  const scopedReminderIds = new Set(scopedReminders.map((r: any) => r.id));
+
+  const scopedNotifications = (isCaller
     ? (all.notifications || []).filter((n: any) => {
         const t = String(n?.type || '');
-        if (!t.startsWith('incoming_call:')) return true;
-        return t === `incoming_call:${user.id}`;
+        if (t.startsWith('incoming_call:')) return t === `incoming_call:${user.id}`;
+        if (String(n?.id || '').startsWith('notif-rem-')) {
+          const rid = String(n.id).replace('notif-rem-', '');
+          return scopedReminderIds.has(rid);
+        }
+        return true;
       })
-    : all.notifications || [];
+    : all.notifications || []
+  ).map((n: any) => {
+    if (String(n?.id || '').startsWith('notif-rem-')) {
+      const reminderId = String(n.id).replace('notif-rem-', '');
+      const rem = reminderById.get(reminderId);
+      const leadId = rem?.leadId || '';
+      const targetUrl = leadId
+        ? `/app/leads/${leadId}?followup=${reminderId}`
+        : `/app/reminders?followup=${reminderId}`;
+      return { ...n, reminderId, leadId, targetUrl };
+    }
+    return n;
+  });
 
   const scopedTasks = isCaller
     ? (all.tasks || []).filter((t: any) => t.assignee === callerName || !t.assignee)
@@ -198,14 +228,6 @@ export async function GET() {
         return Array.isArray(c.assignedCallers) && c.assignedCallers.includes(callerName);
       })
     : all.marketingCampaigns || [];
-
-  const scopedReminders = isCaller
-    ? (all.reminders || []).filter(
-        (r: any) =>
-          (r.owner === callerName || !r.owner) &&
-          isRecordAllowedForCallerCompany(r.operationalCompany, callerCompany)
-      )
-    : all.reminders || [];
 
   const scopedLeadIds = new Set(scopedLeads.map((l: any) => l.id));
   const scopedLeadNames = new Set(scopedLeads.map((l: any) => String(l.name || '').trim()).filter(Boolean));

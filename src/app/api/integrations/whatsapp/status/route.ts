@@ -30,10 +30,25 @@ export async function GET() {
   return NextResponse.json({
     officialNumber: WHATSAPP_OFFICIAL_NUMBER,
     configured: env.configured,
+    coexistenceSupported: true,
     missingEnv: env.missing,
-    hasWabaId: Boolean(env.wabaId),
+    hasWabaId: Boolean(env.wabaId || env.companies?.BrainNeti?.wabaId || env.companies?.StartAppGuru?.wabaId),
     hasVerifyToken: Boolean(env.verifyToken),
     statusLabel: env.configured ? 'Connected' : 'Credentials Pending',
+    companies: {
+      BrainNeti: {
+        officialNumber: env.companies.BrainNeti.officialNumber,
+        configured: env.companies.BrainNeti.configured,
+        hasWabaId: Boolean(env.companies.BrainNeti.wabaId),
+        missingEnv: env.companies.BrainNeti.missing,
+      },
+      StartAppGuru: {
+        officialNumber: env.companies.StartAppGuru.officialNumber,
+        configured: env.companies.StartAppGuru.configured,
+        hasWabaId: Boolean(env.companies.StartAppGuru.wabaId),
+        missingEnv: env.companies.StartAppGuru.missing,
+      },
+    },
     templates,
     messages,
     optedOutPhones,

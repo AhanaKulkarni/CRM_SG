@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { dbRepo } from '@/db/repo';
+import { isRecordAllowedForCallerCompany, resolveUserOperationalCompany } from '@/lib/rbac';
 import {
-  getWhatsAppEnvStatus,
+  getCompanyWhatsAppEnv,
   getWhatsAppIntegrationRecord,
   normalizeWhatsAppPhone,
   saveWhatsAppIntegrationRecord,
+  WhatsAppCompanyKey,
   WhatsAppMessageRecord,
 } from '@/lib/whatsapp';
 
@@ -17,10 +19,27 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json().catch(() => ({}));
-  const { leadId, phone, templateName, language = 'en', variables = [], customText = '' } = body || {};
+  const { leadId, phone, company: requestedCompany, templateName, language = 'en', variables = [], customText = '' } = body || {};
 
-  const leads = (await dbRepo.get('leads')) || [];
-  const lead = leadId ? leads.find((l: any) => l.id === leadId) : null;
+  const [leads, employees, authorisedUsers] = await Promise.all([
+    dbRepo.get('leads'),
+    dbRepo.get('employees'),
+    dbRepo.get('authorisedUsers'),
+  ]);
+  const lead = leadId ? (leads || []).find((l: any) => l.id === leadId) : null;
+  const rawCompany = String(requestedCompany || lead?.operationalCompany || lead?.company || '').toLowerCase();
+  const targetCompany: WhatsAppCompanyKey = rawCompany.includes('brainneti') ? 'BrainNeti' : 'StartAppGuru';
+
+  if (user.role === 'Caller') {
+    const callerCompany = resolveUserOperationalCompany(user, [...(authorisedUsers || []), ...(employees || [])]);
+    if (!isRecordAllowedForCallerCompany(targetCompany, callerCompany)) {
+      return NextResponse.json(
+        { error: `Forbidden: Caller belongs to ${callerCompany} and cannot send ${targetCompany} WhatsApp messages.` },
+        { status: 403 }
+      );
+    }
+  }
+
   const rawPhone = phone || lead?.phone || '';
   const toPhone = normalizeWhatsAppPhone(rawPhone);
   if (!toPhone || toPhone.length < 10) {
@@ -37,11 +56,12 @@ export async function POST(request: Request) {
     );
   }
 
-  const env = getWhatsAppEnvStatus();
+  const env = getCompanyWhatsAppEnv(targetCompany);
   if (!env.configured) {
     return NextResponse.json(
       {
-        error: `Meta WhatsApp Cloud API credentials missing: ${env.missing.join(', ')}`,
+        error: `Meta WhatsApp Cloud API credentials missing for ${targetCompany}: ${env.missing.join(', ')}`,
+        company: targetCompany,
         missingEnv: env.missing,
       },
       { status: 400 }
@@ -91,6 +111,10 @@ export async function POST(request: Request) {
   const msgRecord: WhatsAppMessageRecord = {
     id: `wa-${Date.now()}`,
     wamid: graphJson?.messages?.[0]?.id || '',
+    company: targetCompany,
+    phoneNumberId: env.phoneNumberId,
+    wabaId: env.wabaId || undefined,
+    direction: 'outbound',
     leadId: lead?.id || leadId || '',
     leadName: lead?.name || '',
     phone: toPhone,

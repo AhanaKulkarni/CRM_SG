@@ -36,7 +36,7 @@ async function processDueReminders(req?: Request) {
 
     // Persist deduplicated in-app notifications server-side even when callers are logged out
     let inAppCreated = 0;
-    for (const r of dueReminders.slice(0, 25)) {
+    for (const r of dueReminders.slice(0, 100)) {
       const notifId = `notif-rem-${r.id}`;
       const exists = (notifications || []).some((n: any) => n.id === notifId);
       if (!exists) {
@@ -44,7 +44,7 @@ async function processDueReminders(req?: Request) {
         await dbRepo.insert('notifications', {
           id: notifId,
           title: isOverdue ? `Overdue follow-up: ${r.title}` : `Upcoming follow-up: ${r.title}`,
-          body: `Owner: ${r.owner || 'Unassigned'} · Due ${r.due} ${r.time || '11:00'} IST`,
+          body: `${r.related ? `${r.related} · ` : ''}Owner: ${r.owner || 'Unassigned'} · Due ${r.due} ${r.time || '11:00'} IST`,
           type: 'followup_reminder',
           read: false,
           time: new Date().toISOString(),

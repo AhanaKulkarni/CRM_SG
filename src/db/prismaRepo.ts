@@ -323,12 +323,22 @@ export const prismaRepo = {
               else if (!targetOwner && lead.status === 'Assigned') nextStatus = 'New';
 
               const prevHistory = Array.isArray(lead.assignmentHistory) ? (lead.assignmentHistory as any[]) : [];
-              const historyEntry = { from: prevOwner, to: nextOwnerLabel, at: now, by: opts.assignedBy };
+              const historyEntry = {
+                from: prevOwner,
+                to: nextOwnerLabel,
+                assigned_by: opts.assignedBy,
+                assigned_to: nextOwnerLabel,
+                company_id: lead.operationalCompany || '',
+                assigned_at: now,
+                at: now,
+                by: opts.assignedBy,
+              };
 
               return tx.lead.update({
                 where: { id: lead.id },
                 data: {
                   owner: targetOwner,
+                  assignedAt: now,
                   status: nextStatus,
                   assignmentHistory: [historyEntry, ...prevHistory],
                 },
