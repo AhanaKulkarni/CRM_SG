@@ -743,8 +743,37 @@ export function LeadsView() {
     if (assignedTo) qs.set('assignedTo', assignedTo);
     if (junkFilter) qs.set('junkFilter', junkFilter);
     const queryStr = qs.toString();
-    router.replace(queryStr ? `/app/leads?${queryStr}` : '/app/leads', { scroll: false });
+    const nextUrl = queryStr ? `/app/leads?${queryStr}` : '/app/leads';
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem('aetherx_leads_return_url', nextUrl);
+    }
+    router.replace(nextUrl, { scroll: false });
   }, [leadPage, leadPageSize, leadSearch, leadFilters, dateFrom, dateTo, assignedFrom, assignedTo, junkFilter, router]);
+
+  // Restore saved scroll position when returning to the Leads list after items render
+  useEffect(() => {
+    if (typeof window === 'undefined' || leadsLoading || serverItems === null) return;
+    const savedY = window.sessionStorage.getItem('aetherx_leads_scroll_y');
+    if (savedY !== null) {
+      window.sessionStorage.removeItem('aetherx_leads_scroll_y');
+      const y = Number(savedY);
+      if (Number.isFinite(y) && y > 0) {
+        requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+      }
+    }
+  }, [leadsLoading, serverItems]);
+
+  const openLeadDetail = useCallback(
+    (leadId: string) => {
+      if (typeof window !== 'undefined') {
+        const returnUrl = window.location.pathname + window.location.search;
+        window.sessionStorage.setItem('aetherx_leads_return_url', returnUrl);
+        window.sessionStorage.setItem('aetherx_leads_scroll_y', String(window.scrollY || 0));
+      }
+      router.push(`/app/leads/${leadId}`);
+    },
+    [router]
+  );
 
   const hasAnyLeadFilter = Boolean(
     leadSearch.trim() || Object.values(leadFilters).some(Boolean) || dateFrom || dateTo || assignedFrom || assignedTo || junkFilter
@@ -1126,7 +1155,7 @@ export function LeadsView() {
               fields={FIELDS.leads(state)}
               defaults={LDEF}
               searchKeys={['name', 'company', 'email', 'phone', 'owner']}
-              onRowClick={(l: any) => router.push(`/app/leads/${l.id}`)}
+              onRowClick={(l: any) => openLeadDetail(l.id)}
               canDelete={isAdminOrDev}
               rowActions={(l: any) =>
                 l.phone && !(l.dnc || l.status === 'Do Not Call') ? (
@@ -1322,7 +1351,7 @@ export function LeadsView() {
                 <Card
                   key={l.id}
                   className="p-4 hover-lift cursor-pointer"
-                  onClick={() => router.push(`/app/leads/${l.id}`)}
+                  onClick={() => openLeadDetail(l.id)}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -1397,7 +1426,7 @@ export function LeadsView() {
               <Card
                 className="p-3 hover-lift cursor-pointer"
                 data-testid={`pipeline-card-${l.id}`}
-                onClick={() => router.push(`/app/leads/${l.id}`)}
+                onClick={() => openLeadDetail(l.id)}
               >
                 <div className="flex justify-between gap-2">
                   <p className="text-sm font-medium truncate text-[#1C2433]">{l.company}</p>
@@ -3492,9 +3521,15 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
           title="Lead not found"
           text="This lead may have been deleted or moved."
           action={
-            <Link href="/app/leads">
-              <Button>Back to leads</Button>
-            </Link>
+            <Button
+              onClick={() => {
+                const saved =
+                  typeof window !== 'undefined' ? window.sessionStorage.getItem('aetherx_leads_return_url') : '';
+                router.push(saved && saved.startsWith('/app/leads') ? saved : '/app/leads');
+              }}
+            >
+              Back to leads
+            </Button>
           }
         />
       </Card>
@@ -3657,7 +3692,11 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
   return (
     <div>
       <button
-        onClick={() => router.push('/app/leads')}
+        onClick={() => {
+          const saved =
+            typeof window !== 'undefined' ? window.sessionStorage.getItem('aetherx_leads_return_url') : '';
+          router.push(saved && saved.startsWith('/app/leads') ? saved : '/app/leads');
+        }}
         className="flex items-center gap-1.5 text-sm text-[#778196] hover:text-slate-800 mb-4 transition-colors"
         data-testid="lead-back-btn"
       >
@@ -4371,7 +4410,9 @@ export function LeadDetailView({ leadId }: { leadId?: string }) {
         onConfirm={async () => {
           await store.remove('leads', lead.id);
           toast.success('Lead moved to Trash');
-          router.push('/app/leads');
+          const saved =
+            typeof window !== 'undefined' ? window.sessionStorage.getItem('aetherx_leads_return_url') : '';
+          router.push(saved && saved.startsWith('/app/leads') ? saved : '/app/leads');
         }}
       />
     </div>
