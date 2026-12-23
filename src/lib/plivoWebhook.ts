@@ -194,10 +194,17 @@ export async function upsertPlivoCallRecord(opts: {
   leadIdHint?: string;
   customerIdHint?: string;
   eventNote?: string;
+  preloaded?: {
+    existingCalls?: any[];
+    users?: any[];
+    employees?: any[];
+    leads?: any[];
+    customers?: any[];
+  };
 }) {
-  const existingCalls = (await dbRepo.get('callLogs')) || [];
-  const users = (await dbRepo.get('authorisedUsers')) || [];
-  const employees = (await dbRepo.get('employees')) || [];
+  const existingCalls = opts.preloaded?.existingCalls ?? (await dbRepo.get('callLogs')) ?? [];
+  const users = opts.preloaded?.users ?? (await dbRepo.get('authorisedUsers')) ?? [];
+  const employees = opts.preloaded?.employees ?? (await dbRepo.get('employees')) ?? [];
   const nowIso = new Date().toISOString();
   const todayIso = nowIso.slice(0, 10);
   const { phoneNumber } = getPlivoEnv();
@@ -260,8 +267,8 @@ export async function upsertPlivoCallRecord(opts: {
     phoneNumber ||
     AETHERX_PUBLIC_CALLER_ID_DISPLAY;
 
-  const leads = (await dbRepo.get('leads')) || [];
-  const customers = (await dbRepo.get('customers')) || [];
+  const leads = opts.preloaded?.leads ?? (await dbRepo.get('leads')) ?? [];
+  const customers = opts.preloaded?.customers ?? (await dbRepo.get('customers')) ?? [];
 
   const matchedLead =
     (opts.leadIdHint && leads.find((l: any) => l.id === opts.leadIdHint)) ||
@@ -293,6 +300,12 @@ export async function upsertPlivoCallRecord(opts: {
     'Telecaller';
   const contactName = matchedCustomer?.name || matchedLead?.name || targetPhone || 'External Contact';
   const companyName = matchedCustomer?.company || matchedLead?.company || 'Plivo Voice';
+  const operationalCompany =
+    matchedLead?.operationalCompany ||
+    matchedCustomer?.operationalCompany ||
+    matchedUser?.operationalCompany ||
+    matchedEmp?.operationalCompany ||
+    '';
 
   if (existing) {
     const updatedRecordingProxy = opts.providerRecordingUrl
@@ -339,6 +352,7 @@ export async function upsertPlivoCallRecord(opts: {
       employeeId: existing.employeeId || employeeId,
       agent: cleanExistingAgent || resolvedName,
       callerId: nextCallerId,
+      operationalCompany: existing.operationalCompany || operationalCompany,
       technicalResult: nextStatus,
       duration: finalDuration,
       startTime: toUtcIso(opts.startTime) || existing.startTime,
@@ -366,6 +380,7 @@ export async function upsertPlivoCallRecord(opts: {
     leadId: matchedLead?.id || opts.leadIdHint || '',
     customerId: matchedCustomer?.id || opts.customerIdHint || '',
     callerId: publicCallerId,
+    operationalCompany,
     contact: contactName,
     company: companyName,
     phone: targetPhone,
@@ -394,6 +409,10 @@ export async function upsertPlivoCallRecord(opts: {
     await dbRepo.update('callLogs', created.id, {
       recordingUrl: `/api/plivo/recordings/${created.id}`,
     });
+  }
+
+  if (created && opts.preloaded?.existingCalls) {
+    opts.preloaded.existingCalls.push(created);
   }
 
   if (matchedLead) {

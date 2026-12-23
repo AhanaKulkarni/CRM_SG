@@ -56,37 +56,61 @@ export async function POST(request: Request) {
 
   let recoveredCalls = 0;
 
-  // Full paginated historical backfill for Admin/Developer (or when backfill=true)
-  if (isPrivileged && body?.backfill !== false) {
-    const [plivoCalls, plivoRecs] = await Promise.all([
-      listAllPlivoCalls(5),
-      listAllPlivoRecordings(10),
+  // Paginated Plivo CDR + recording reconciliation for both Admin/Dev and Callers (RBAC-scoped for Callers)
+  if (body?.backfill !== false) {
+    const callPages = isPrivileged ? 5 : 2;
+    const recPages = isPrivileged ? 10 : 3;
+    const [plivoCalls, plivoRecs, users, employees, leads, customers] = await Promise.all([
+      listAllPlivoCalls(callPages),
+      listAllPlivoRecordings(recPages),
+      dbRepo.get('authorisedUsers').then((r) => r || []),
+      dbRepo.get('employees').then((r) => r || []),
+      dbRepo.get('leads').then((r) => r || []),
+      dbRepo.get('customers').then((r) => r || []),
     ]);
 
     const recByCallUuid = new Map(plivoRecs.map((r) => [r.callUuid, r]));
-    const users = (await dbRepo.get('authorisedUsers')) || [];
+    const preloaded = { existingCalls: calls, users, employees, leads, customers };
+    const userAuth = getAuthorizedPlivoCallerId(user);
+    const myDidDigits = userAuth.authorized ? normPhone(userAuth.callerId) : '';
 
-    // Identify A-legs (sip:aetherx_...) so paired B-legs for the same call are not duplicated
+    // Identify A-legs (sip:aetherx_...) and pair them with their B-legs
     const sipALegs = plivoCalls.filter((c) => c.fromNumber.toLowerCase().startsWith('sip:'));
+    const pairedBLegByALeg = new Map<string, (typeof plivoCalls)[number]>();
+    const bLegUuids = new Set<string>();
 
     for (const pc of plivoCalls) {
-      const alreadyExists = calls.some(
-        (existing: any) =>
-          existing.providerCallId === pc.callUuid ||
-          (existing.bLegCallUuid && existing.bLegCallUuid === pc.callUuid)
-      );
-      if (alreadyExists) continue;
-
-      const isBLegOfSip =
-        !pc.fromNumber.toLowerCase().startsWith('sip:') &&
-        pc.callDirection === 'outbound' &&
-        sipALegs.some((a) => {
+      if (pc.fromNumber.toLowerCase().startsWith('sip:') || pc.callDirection !== 'outbound') continue;
+      const parentA =
+        (pc.parentCallUuid && sipALegs.find((a) => a.callUuid === pc.parentCallUuid)) ||
+        sipALegs.find((a) => {
           const sameTo = normPhone(a.toNumber) && normPhone(a.toNumber) === normPhone(pc.toNumber);
           const tA = Date.parse(a.endTime || a.initiationTime || '');
           const tB = Date.parse(pc.endTime || pc.initiationTime || '');
           return sameTo && Number.isFinite(tA) && Number.isFinite(tB) && Math.abs(tA - tB) <= 15000;
         });
-      if (isBLegOfSip) continue;
+      if (parentA) {
+        pairedBLegByALeg.set(parentA.callUuid, pc);
+        bLegUuids.add(pc.callUuid);
+      }
+    }
+
+    for (const pc of plivoCalls) {
+      if (bLegUuids.has(pc.callUuid)) continue;
+
+      const pairedB = pairedBLegByALeg.get(pc.callUuid);
+      const existing = calls.find(
+        (ex: any) =>
+          ex.providerCallId === pc.callUuid ||
+          (pairedB && ex.providerCallId === pairedB.callUuid) ||
+          (ex.bLegCallUuid && (ex.bLegCallUuid === pc.callUuid || (pairedB && ex.bLegCallUuid === pairedB.callUuid)))
+      );
+
+      const isIncomplete =
+        existing &&
+        (['initiated', 'ringing', ''].includes(String(existing.technicalResult || '').toLowerCase()) ||
+          !existing.endTime);
+      if (existing && !isIncomplete) continue;
 
       const isInbound =
         !pc.fromNumber.toLowerCase().startsWith('sip:') &&
@@ -96,7 +120,7 @@ export async function POST(request: Request) {
         from: isInbound ? pc.toNumber : pc.fromNumber,
       });
       if (!callingUser) {
-        const lookupNumber = isInbound ? pc.toNumber : pc.fromNumber;
+        const lookupNumber = isInbound ? pc.toNumber : pairedB?.fromNumber || pc.fromNumber;
         const lookupDigits = normPhone(lookupNumber || '');
         callingUser =
           users.find((u: any) => {
@@ -106,37 +130,54 @@ export async function POST(request: Request) {
           }) || null;
       }
 
+      // Strict caller RBAC: Callers only reconcile their own calls
+      if (!isPrivileged) {
+        const belongsToCaller =
+          callingUser?.id === user.id ||
+          (myDidDigits &&
+            (normPhone(pc.fromNumber) === myDidDigits ||
+              normPhone(pc.toNumber) === myDidDigits ||
+              normPhone(pairedB?.fromNumber || '') === myDidDigits));
+        if (!belongsToCaller) continue;
+      }
+
       const callerAuth = callingUser ? getAuthorizedPlivoCallerId(callingUser) : null;
-      const rec = recByCallUuid.get(pc.callUuid);
-      const isAnswered = pc.callState.toUpperCase() === 'ANSWER';
-      const mappedStatus = isAnswered ? 'Answered/Connected' : mapPlivoStatus(pc.callState);
+      const rec = recByCallUuid.get(pc.callUuid) || (pairedB ? recByCallUuid.get(pairedB.callUuid) : undefined);
+      const effectiveLeg = pairedB || pc;
+      const isAnswered = effectiveLeg.callState.toUpperCase() === 'ANSWER';
+      const mappedStatus = isAnswered
+        ? 'Answered/Connected'
+        : mapPlivoStatus(effectiveLeg.callState, effectiveLeg.hangupCause);
 
       await upsertPlivoCallRecord({
         callUuid: pc.callUuid,
+        bLegCallUuid: pairedB?.callUuid || '',
         from: pc.fromNumber,
         to: pc.toNumber,
         callerId: callerAuth?.authorized
           ? callerAuth.callerId
-          : isInbound
-          ? pc.toNumber
-          : pc.fromNumber.startsWith('sip:')
-          ? ''
-          : pc.fromNumber,
+          : pairedB?.fromNumber ||
+            (isInbound
+              ? pc.toNumber
+              : pc.fromNumber.startsWith('sip:')
+              ? ''
+              : pc.fromNumber),
         direction: isInbound ? 'Inbound' : 'Outbound',
         technicalResult: mappedStatus,
-        duration: isAnswered ? pc.billDuration || pc.callDuration : 0,
+        duration: isAnswered ? effectiveLeg.billDuration || effectiveLeg.callDuration : 0,
         startTime: pc.initiationTime || pc.endTime || undefined,
-        answeredTime: pc.answerTime || undefined,
-        endTime: pc.endTime || undefined,
+        answeredTime: effectiveLeg.answerTime || undefined,
+        endTime: effectiveLeg.endTime || pc.endTime || undefined,
         providerRecordingUrl: rec?.recordingUrl,
         recordingDuration: rec?.recordingDuration,
         recordingId: rec?.recordingId,
         recordingFormat: rec?.recordingFormat,
         recordingTimestamp: rec?.addTime,
-        recordingStatus: rec ? 'Available' : isAnswered ? 'Not Available' : 'Not Available',
+        recordingStatus: rec ? 'Available' : 'Not Available',
         agentHint: callingUser?.name,
         employeeIdHint: callingUser?.id,
         eventNote: `Recovered from Plivo CDR (${pc.callUuid})`,
+        preloaded,
       });
       recoveredCalls++;
     }
@@ -163,13 +204,19 @@ export async function POST(request: Request) {
       );
 
       if (!matchedCall) {
-        unmatchedRecordings.push({
-          recordingId: rec.recordingId,
-          callUuid: rec.callUuid,
-          duration: rec.recordingDuration,
-          format: rec.recordingFormat,
-          addTime: rec.addTime,
-        });
+        if (isPrivileged) {
+          unmatchedRecordings.push({
+            recordingId: rec.recordingId,
+            callUuid: rec.callUuid,
+            duration: rec.recordingDuration,
+            format: rec.recordingFormat,
+            addTime: rec.addTime,
+          });
+        }
+        continue;
+      }
+
+      if (!isPrivileged && matchedCall.employeeId !== user.id && matchedCall.agent !== user.name) {
         continue;
       }
 

@@ -14,7 +14,7 @@ import { touchEmployeeSession } from '@/lib/employeeSessions';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const user = await getSessionUser();
     if (!user) {
@@ -29,6 +29,96 @@ export async function GET() {
       return NextResponse.json(
         { error: 'Session ended by Administrator' },
         { status: 401, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
+      );
+    }
+
+    const url = new URL(request.url);
+    const scope = url.searchParams.get('scope');
+    if (scope === 'calls') {
+      const [callLogs, authorisedUsers, employees, activityLogs, notifications] = await Promise.all([
+        dbRepo.get('callLogs').then((r) => r || []),
+        dbRepo.get('authorisedUsers').then((r) => r || []),
+        dbRepo.get('employees').then((r) => r || []),
+        dbRepo.get('activityLogs').then((r) => r || []),
+        dbRepo.get('notifications').then((r) => r || []),
+      ]);
+      const isCaller = user.role === 'Caller';
+      const callerName = user.name;
+      const callerCompany = resolveUserOperationalCompany(user, [...authorisedUsers, ...employees]);
+      const userDisplayById = new Map<string, string>();
+      const didToUser = new Map<string, { id: string; name: string }>();
+      for (const u of [...authorisedUsers, ...employees]) {
+        if (u?.id && u?.name) userDisplayById.set(u.id, u.name);
+        if (u?.role === 'Caller' || String(u?.email || '').toLowerCase().startsWith('caller')) {
+          const auth = getAuthorizedPlivoCallerId(u);
+          if (auth.authorized && auth.callerId) {
+            const digits = String(auth.callerId).replace(/\D/g, '').slice(-10);
+            if (digits) didToUser.set(digits, { id: u.id, name: u.name });
+          }
+        }
+      }
+      const isRawPhoneOrSip = (v?: string) => {
+        const s = String(v || '').trim();
+        if (!s || s === 'Telecaller') return true;
+        if (/^sip:/i.test(s) || s.toLowerCase().startsWith('aetherx_')) return true;
+        return /^\+?\d{7,}$/.test(s.replace(/[\s()-]/g, ''));
+      };
+      const normalizedCalls = deduplicateCalls(callLogs).map((c: any) => {
+        const { providerRecordingUrl, ...rest } = c;
+        const callerIdDigits = String(c.callerId || '').replace(/\D/g, '').slice(-10);
+        const phoneDigits = String(c.phone || '').replace(/\D/g, '').slice(-10);
+        const didOwner =
+          (callerIdDigits && didToUser.get(callerIdDigits)) ||
+          (phoneDigits && didToUser.get(phoneDigits)) ||
+          undefined;
+        const resolvedEmployeeId = c.employeeId || didOwner?.id || '';
+        let resolvedAgent =
+          (resolvedEmployeeId && userDisplayById.get(resolvedEmployeeId)) ||
+          (!isRawPhoneOrSip(c.agent) ? c.agent : '') ||
+          didOwner?.name ||
+          'Unassigned';
+        if (isRawPhoneOrSip(resolvedAgent)) resolvedAgent = 'Unassigned';
+        const hasRec = Boolean(providerRecordingUrl || c.recordingUrl);
+        const trLower = String(c.technicalResult || '').toLowerCase();
+        const isConnected = trLower === 'answered/connected' || trLower === 'completed';
+        const callAgeMs = Date.now() - (Date.parse(c.endTime || c.startTime || c.timestamp || '') || 0);
+        const durSec = Number(c.duration || c.recordingDuration || 0);
+        const storedStatus = String(c.recordingStatus || '').trim();
+        let normalizedRecStatus: 'Available' | 'Processing' | 'Failed' | 'Not Available' = 'Not Available';
+        if (hasRec) normalizedRecStatus = 'Available';
+        else if (storedStatus === 'Not Available' || !isConnected || durSec <= 1) normalizedRecStatus = 'Not Available';
+        else normalizedRecStatus = callAgeMs > 10 * 60_000 ? 'Failed' : 'Processing';
+        return {
+          ...rest,
+          employeeId: resolvedEmployeeId,
+          agent: resolvedAgent,
+          recordingUrl: providerRecordingUrl ? `/api/plivo/recordings/${c.id}` : c.recordingUrl || '',
+          recordingStatus: normalizedRecStatus,
+        };
+      });
+      const userAuth = getAuthorizedPlivoCallerId(user);
+      const myDidDigits = userAuth.authorized ? String(userAuth.callerId).replace(/\D/g, '').slice(-10) : '';
+      const scopedCalls = isCaller
+        ? normalizedCalls.filter(
+            (c: any) =>
+              (c.employeeId === user.id ||
+                c.agent === callerName ||
+                (myDidDigits &&
+                  (String(c.callerId || '').replace(/\D/g, '').slice(-10) === myDidDigits ||
+                    String(c.phone || '').replace(/\D/g, '').slice(-10) === myDidDigits))) &&
+              isRecordAllowedForCallerCompany(c.operationalCompany, callerCompany)
+          )
+        : normalizedCalls;
+      const scopedNotifications = isCaller
+        ? notifications.filter((n: any) => {
+            const t = String(n?.type || '');
+            if (t.startsWith('incoming_call:')) return t === `incoming_call:${user.id}`;
+            return true;
+          })
+        : notifications;
+      return NextResponse.json(
+        { calls: scopedCalls, activity: activityLogs, notifications: scopedNotifications },
+        { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
       );
     }
 

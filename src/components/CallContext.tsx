@@ -541,11 +541,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             callUuid: callInfo?.callUUID || finished.callUuid,
             endTime: new Date().toISOString(),
           });
+          void store.refreshCalls?.();
           setTimeout(() => {
             fetch('/api/plivo/recordings/sync', { method: 'POST' })
-              .then(() => store.refresh())
+              .then(() => store.refreshCalls?.() ?? store.refresh())
               .catch(() => {});
-          }, 4500);
+          }, 3500);
+          setTimeout(() => {
+            fetch('/api/plivo/recordings/sync', { method: 'POST' })
+              .then(() => store.refreshCalls?.() ?? store.refresh())
+              .catch(() => {});
+          }, 9000);
         }
         if (pendingRefreshAfterCall) {
           pendingRefreshAfterCall = false;
@@ -622,6 +628,17 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
             callUuid: callInfo?.callUUID || failed.callUuid,
             endTime: new Date().toISOString(),
           });
+          void store.refreshCalls?.();
+          setTimeout(() => {
+            fetch('/api/plivo/recordings/sync', { method: 'POST' })
+              .then(() => store.refreshCalls?.() ?? store.refresh())
+              .catch(() => {});
+          }, 3500);
+          setTimeout(() => {
+            fetch('/api/plivo/recordings/sync', { method: 'POST' })
+              .then(() => store.refreshCalls?.() ?? store.refresh())
+              .catch(() => {});
+          }, 9000);
         }
         if (pendingRefreshAfterCall) {
           pendingRefreshAfterCall = false;
@@ -1248,7 +1265,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     }
 
     await store.log(wrapCall.employeeName, 'completed call with', `${wrapCall.contactName} (${salesDisp})`, 'call');
-    await store.refresh();
+    await (store.refreshCalls?.() ?? store.refresh());
     toast.success('Call disposition saved');
     setWrapCall(null);
     setNotes('');

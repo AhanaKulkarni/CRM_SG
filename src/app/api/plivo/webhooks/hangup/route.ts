@@ -15,11 +15,16 @@ export async function POST(req: Request) {
     const response = new PlivoResponse();
     return xmlResponse(response.toXML());
   }
-  const duration = Number(params.DialBLegDuration || params.Duration || params.BillDuration || 0);
-  const technicalResult = mapPlivoStatus(
-    params.CallStatus || params.DialBLegStatus || '',
-    params.HangupCause || params.DialBLegHangupCause || ''
-  );
+  const bLegDuration = Number(params.DialBLegDuration || 0);
+  const rawDuration = Number(params.DialBLegDuration || params.BillDuration || params.Duration || 0);
+  const hasBLegInfo = Boolean(params.DialBLegStatus || params.DialBLegHangupCause);
+  const technicalResult = hasBLegInfo
+    ? mapPlivoStatus(
+        params.DialBLegStatus || params.CallStatus || '',
+        params.DialBLegHangupCause || params.HangupCause || ''
+      )
+    : mapPlivoStatus(params.CallStatus || '', params.HangupCause || '');
+  const duration = technicalResult === 'Answered/Connected' ? (hasBLegInfo ? bLegDuration : rawDuration) : 0;
 
   const call = await upsertPlivoCallRecord({
     callUuid,
@@ -29,6 +34,10 @@ export async function POST(req: Request) {
     technicalResult,
     duration,
     startTime: params.StartTime,
+    answeredTime:
+      technicalResult === 'Answered/Connected'
+        ? params.DialBLegAnswerTime || params.AnswerTime || undefined
+        : undefined,
     endTime: params.EndTime || new Date().toISOString(),
   });
 

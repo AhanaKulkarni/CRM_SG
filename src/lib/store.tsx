@@ -23,7 +23,7 @@ export function matchesWorkspaceScope(
   if (op) return op === workspace;
   const comp = normalizeCompanyScope(record?.company) || normalizeCompanyScope(record?.category);
   if (comp) return comp === workspace;
-  const ownerId = record?.assignedTo || record?.owner || record?.callerId || record?.employeeId;
+  const ownerId = record?.assignedTo || record?.owner || record?.employeeId || record?.callerId;
   if (ownerId && Array.isArray(team)) {
     const member = team.find((m) => m.id === ownerId);
     const memberOp = normalizeCompanyScope(member?.operationalCompany);
@@ -194,6 +194,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const refreshCalls = async () => {
+    try {
+      const res = await fetch('/api/crm/data?scope=calls', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setState((prev: any) => ({
+        ...prev,
+        ...(Array.isArray(data.calls) ? { calls: data.calls } : {}),
+        ...(Array.isArray(data.activity) ? { activity: data.activity } : {}),
+        ...(Array.isArray(data.notifications) ? { notifications: data.notifications } : {}),
+        lastSyncAt: new Date().toISOString(),
+      }));
+    } catch {
+      // background call refresh best-effort
+    }
+  };
+
   useEffect(() => {
     const isLoginRoute = () => typeof window !== 'undefined' && window.location.pathname === '/login';
     if (!isLoginRoute()) fetchCrmData();
@@ -207,6 +227,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         fetchCrmData();
       }
     }, 60000);
+    const callTimer = setInterval(() => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        !isLoginRoute()
+      ) {
+        void refreshCalls();
+      }
+    }, 20000);
     const onVis = () => {
       if (document.visibilityState === 'visible' && !isLoginRoute()) {
         fetch('/api/sessions/heartbeat', { method: 'POST' })
@@ -214,6 +244,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             if (r.status === 401 && typeof window !== 'undefined') window.location.href = '/login';
           })
           .catch(() => {});
+        void refreshCalls();
       }
     };
     if (typeof document !== 'undefined') {
@@ -221,6 +252,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     return () => {
       clearInterval(timer);
+      clearInterval(callTimer);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis);
       }
@@ -377,6 +409,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       reset,
       logout,
       refresh: fetchCrmData,
+      refreshCalls,
     };
   }, [state, loading, effectiveWorkspace]);
 

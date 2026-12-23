@@ -11,10 +11,17 @@ export async function POST(req: Request) {
   if (!callUuid) {
     return NextResponse.json({ ignored: true, reason: 'Missing CallUUID' });
   }
-  const mapped = mapPlivoStatus(
-    params.CallStatus || params.Event || params.DialBLegStatus || '',
-    params.HangupCause || ''
-  );
+  const hasBLegInfo = Boolean(params.DialBLegStatus || params.DialBLegHangupCause);
+  const mapped = hasBLegInfo
+    ? mapPlivoStatus(
+        params.DialBLegStatus || params.CallStatus || params.Event || '',
+        params.DialBLegHangupCause || params.HangupCause || ''
+      )
+    : mapPlivoStatus(
+        params.CallStatus || params.Event || '',
+        params.HangupCause || ''
+      );
+  const rawDuration = Number(params.DialBLegDuration || params.BillDuration || params.Duration || 0);
 
   const call = await upsertPlivoCallRecord({
     callUuid,
@@ -22,8 +29,12 @@ export async function POST(req: Request) {
     from: params.From,
     to: params.To,
     technicalResult: mapped,
+    duration: mapped === 'Answered/Connected' ? rawDuration : 0,
     startTime: params.StartTime,
-    answeredTime: mapped === 'Answered/Connected' ? params.AnswerTime || new Date().toISOString() : undefined,
+    answeredTime:
+      mapped === 'Answered/Connected'
+        ? params.DialBLegAnswerTime || params.AnswerTime || new Date().toISOString()
+        : undefined,
     endTime: params.EndTime,
   });
 

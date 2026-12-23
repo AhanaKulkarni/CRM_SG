@@ -375,10 +375,12 @@ export async function listAllPlivoRecordings(maxPages = 10): Promise<
 export async function listAllPlivoCalls(maxPages = 5): Promise<
   Array<{
     callUuid: string;
+    parentCallUuid: string;
     fromNumber: string;
     toNumber: string;
     callDirection: 'inbound' | 'outbound';
     callState: string;
+    hangupCause: string;
     callDuration: number;
     billDuration: number;
     initiationTime: string;
@@ -392,10 +394,12 @@ export async function listAllPlivoCalls(maxPages = 5): Promise<
   const auth = Buffer.from(`${authId}:${authToken}`).toString('base64');
   const all: Array<{
     callUuid: string;
+    parentCallUuid: string;
     fromNumber: string;
     toNumber: string;
     callDirection: 'inbound' | 'outbound';
     callState: string;
+    hangupCause: string;
     callDuration: number;
     billDuration: number;
     initiationTime: string;
@@ -419,10 +423,12 @@ export async function listAllPlivoCalls(maxPages = 5): Promise<
       if (!c?.call_uuid) continue;
       all.push({
         callUuid: c.call_uuid,
+        parentCallUuid: c.parent_call_uuid || '',
         fromNumber: c.from_number || '',
         toNumber: c.to_number || '',
         callDirection: c.call_direction === 'inbound' ? 'inbound' : 'outbound',
         callState: c.call_state || '',
+        hangupCause: c.hangup_cause_name || c.hangup_cause || '',
         callDuration: Number(c.call_duration || 0),
         billDuration: Number(c.bill_duration || 0),
         initiationTime: c.initiation_time || '',
